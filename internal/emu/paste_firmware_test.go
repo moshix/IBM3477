@@ -25,14 +25,19 @@ func (h *recHost) Key(name string)            { h.keys = append(h.keys, name) }
 // pasteRig boots the real 3477 firmware with a controller and a
 // recording host attached.
 func pasteRig(t *testing.T) (*board.Board, *controller.Controller, *recHost, func(int)) {
+	return pasteRigFor(t, &board.Model3477)
+}
+
+// pasteRigFor is pasteRig for model m.
+func pasteRigFor(t *testing.T, m *board.Model) (*board.Board, *controller.Controller, *recHost, func(int)) {
 	t.Helper()
-	if _, err := os.Stat("../../ibm3477_part1.bin"); err != nil {
-		t.Skip("3477 ROMs not present")
+	if _, err := os.Stat("../../" + m.ROMs[0].Name); err != nil {
+		t.Skip(m.Name + " ROMs not present")
 	}
 	if testing.Short() {
 		t.Skip("boots the firmware")
 	}
-	b, err := board.New(&board.Model3477, os.DirFS("../.."))
+	b, err := board.New(m, os.DirFS("../.."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +60,17 @@ func pasteRig(t *testing.T) (*board.Board, *controller.Controller, *recHost, fun
 // TestFirmwarePasteASCII: every printable US-ASCII character pasted with
 // the paste key sequences and pacing reaches the host unchanged.
 func TestFirmwarePasteASCII(t *testing.T) {
-	b, _, h, step := pasteRig(t)
+	for _, m := range []*board.Model{&board.Model3477, &board.Model3486} {
+		// a subtest each, so a missing ROM skips only its model
+		t.Run(m.Name, func(t *testing.T) {
+			b, _, h, step := pasteRigFor(t, m)
+			checkPasteASCII(t, b, h, step)
+		})
+	}
+}
+
+func checkPasteASCII(t *testing.T, b *board.Board, h *recHost, step func(int)) {
+	t.Helper()
 	var text []rune
 	for r := rune(0x20); r < 0x7F; r++ {
 		text = append(text, r)

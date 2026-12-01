@@ -1,12 +1,14 @@
 /*
- * ibm3477 — native Linux app for the emulated IBM InfoWindow terminal.
+ * ibm3477_3486 — native Linux app for the emulated IBM InfoWindow
+ * terminal.
  *
- * The Linux twin of macos/IBM3477/main.swift. The emulator and its web
- * page stay in Go (cmd/appwebibm3477); this program replaces the browser
- * tab with a GTK window holding a WebKitGTK web view:
+ * The Linux twin of macos/IBM3477_3486/main.swift. The emulator and its
+ * web page stay in Go (cmd/appwebibm3477_3486); this program replaces the
+ * browser tab with a GTK window holding a WebKitGTK web view:
  *
- *   ibm3477          this program (GTK 3 + WebKitGTK 4.1)
- *   appwebibm3477    the Go server, started as  appwebibm3477 -embedded
+ *   ibm3477_3486        this program (GTK 3 + WebKitGTK 4.1)
+ *   appwebibm3477_3486  the Go server, started as
+ *                       appwebibm3477_3486 -embedded
  *
  * The server prints "APPURL <url>" on stdout once it serves; we load that
  * URL. Its lifetime is tied to ours twice over:
@@ -33,7 +35,7 @@
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 
-#define SERVER_NAME "appwebibm3477"
+#define SERVER_NAME "appwebibm3477_3486"
 #define URL_PREFIX "APPURL "         /* stdout line with the URL (embedded.go) */
 #define STARTUP_TIMEOUT_S 30         /* time the server gets to print its URL */
 #define ERR_KEEP 4096                /* bytes of server stderr kept for errors */
@@ -57,7 +59,7 @@ static void fail(const char *msg)
 	stopping = TRUE;
 	GtkWidget *d = gtk_message_dialog_new(window ? GTK_WINDOW(window) : NULL,
 		GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
-		"The IBM 3477 terminal stopped");
+		"The IBM InfoWindow terminal stopped");
 	gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", msg);
 	gtk_dialog_run(GTK_DIALOG(d));
 	gtk_widget_destroy(d);
@@ -353,7 +355,7 @@ static void on_load_changed(WebKitWebView *v, WebKitLoadEvent ev, gpointer unuse
 	(void)unused;
 	/* one line for whoever started us from a shell (and the smoke test) */
 	if (ev == WEBKIT_LOAD_FINISHED)
-		g_printerr("ibm3477: page loaded from %s\n", server_hostport);
+		g_printerr("ibm3477_3486: page loaded from %s\n", server_hostport);
 	(void)v;
 }
 
@@ -369,7 +371,8 @@ static void on_title(WebKitWebView *v, GParamSpec *ps, gpointer unused)
 /* ---- window size, remembered between runs ------------------------------ */
 
 /* The size and maximized state are kept in ~/.config/ibm3477/window.ini
- * (GKeyFile). They are tracked while the window lives and written once at
+ * (GKeyFile; the folder keeps the name of the earlier ibm3477 app, so its
+ * users keep their window size). They are tracked while the window lives and written once at
  * quit; the position is left to the window manager (Wayland has none). */
 static int win_w = 1280, win_h = 820;
 static gboolean win_max;
@@ -438,7 +441,7 @@ static gboolean on_signal(gpointer unused)
 	return G_SOURCE_REMOVE;
 }
 
-/* set_icon uses ibm3477.png next to the program, if there. */
+/* set_icon uses ibm3477_3486.png next to the program, if there. */
 static void set_icon(void)
 {
 	char self[4096];
@@ -447,7 +450,7 @@ static void set_icon(void)
 		return;
 	self[n] = 0;
 	char *dir = g_path_get_dirname(self);
-	char *p = g_build_filename(dir, "ibm3477.png", NULL);
+	char *p = g_build_filename(dir, "ibm3477_3486.png", NULL);
 	if (g_file_test(p, G_FILE_TEST_EXISTS))
 		gtk_window_set_default_icon_from_file(p, NULL);
 	g_free(p);
@@ -456,11 +459,10 @@ static void set_icon(void)
 
 int main(int argc, char **argv)
 {
-	/* the name also picks WebKit's data folder (~/.local/share/ibm3477),
-	 * where the page's settings (localStorage) are kept between runs,
-	 * and matches StartupWMClass in ibm3477.desktop for the dock icon */
-	g_set_prgname("ibm3477");
-	g_set_application_name("IBM 3477");
+	/* the name matches StartupWMClass in ibm3477_3486.desktop (and the
+	 * Wayland app id its file name) for the dock icon */
+	g_set_prgname("ibm3477_3486");
+	g_set_application_name("IBM 3477/3486");
 	gtk_init(&argc, &argv);
 	err_text = g_string_new(NULL);
 	set_icon();
@@ -474,7 +476,21 @@ int main(int argc, char **argv)
 		"document.documentElement.classList.add('native-app', 'gtk-app')",
 		WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
 		WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL));
-	view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(ucm));
+	/* WebKit would name its data folders after the program name. They
+	 * keep the earlier app's name, ~/.local/share/ibm3477 (the page's
+	 * settings in localStorage) and ~/.cache/ibm3477, so users of the
+	 * ibm3477 app keep their settings. */
+	char *data_dir = g_build_filename(g_get_user_data_dir(), "ibm3477", NULL);
+	char *cache_dir = g_build_filename(g_get_user_cache_dir(), "ibm3477", NULL);
+	WebKitWebsiteDataManager *data = webkit_website_data_manager_new(
+		"base-data-directory", data_dir, "base-cache-directory", cache_dir, NULL);
+	g_free(data_dir);
+	g_free(cache_dir);
+	WebKitWebContext *ctx = webkit_web_context_new_with_website_data_manager(data);
+	g_object_unref(data);
+	view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+		"web-context", ctx, "user-content-manager", ucm, NULL));
+	g_object_unref(ctx);
 
 	WebKitSettings *s = webkit_web_view_get_settings(view);
 	/* the terminal clicks and beeps through Web Audio */
@@ -493,7 +509,7 @@ int main(int argc, char **argv)
 	                 G_CALLBACK(on_download_started), NULL);
 
 	window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-	gtk_window_set_title(GTK_WINDOW(window), "IBM 3477");
+	gtk_window_set_title(GTK_WINDOW(window), "IBM 3477/3486");
 	load_window_state();
 	gtk_window_set_default_size(GTK_WINDOW(window), win_w, win_h);
 	if (win_max)

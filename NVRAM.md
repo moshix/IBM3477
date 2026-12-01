@@ -218,3 +218,65 @@ indicator `1/80` at the right; the "Row/column indicator" Online Setup
 option defaults to On. The cursor is on, at row 0, column 79. This is
 the 5250 display with no host polling. Typing works; for example, `1C`
 leaves the screen otherwise unchanged with no error.
+
+## 8. IBM 3486 / 3487 (IBM3486.bin)
+
+**Range (confirmed): `0x280`–`0xD7F`.** It is the only low RAM the POST
+RAM test (table `F000:2EBC`) skips. The emulator saves it as
+`~/.config/ibm3486/nvram.bin` (2816 bytes), shared by all monitor
+choices of the 3486 model. `0x500`–`0x55F` inside it is POST state and
+`0x2F4` the power-on counter; changes there alone are not saved
+(`Model.NVVolatile`).
+
+| Addr | Meaning |
+|---|---|
+| `280`/`281` | `ABCD`: marker of the non-destructive RAM test; if missing, POST restores the word described by `282`–`285` (`F000:02C2`–`032B`) |
+| `288`–`2AF` | POST error log: 3-letter codes such as "FOS" (`C6 D6 E2`) (likely) |
+| `2F4` | 32-bit power-on counter (`F000:0587`–`05A1`). While it is 0 (the very first power-on) POST skips the colour monitor's EEPROM test |
+| `2F8`–`2FA`, `2FC`–`2FE` | copies of the colour monitor's EEPROM bytes `1B`, `29`, `2A` (offsets from the table at `F000:4C1C`) and `2B`–`2D`, refreshed by POST test 1 (`F000:4716`–`47A6`) |
+| `4E2`–`4F3` | ROM word sums per 64K segment; their total must be `619A` (`F000:0285`–`02BD`) |
+| `560`/`561` | Display Address 1, check byte (pair sum `EA`, value & `7F` ≤ 6) |
+| `562`/`563` | Display Address 2 (`FF EB` = none) |
+| `564`/`565` | Printer Address |
+| `566` | Terminal Mode: 1 One-Display, 2 Two-Display, 3 Display-Printer, 4 Two-Display-Printer (needs the 3-channel board). Mode 3 puts the printer address on twinax channel 1 (`0x20008 = 08` for printer address 1) |
+| `59D` | Cursor Style: 1 Underline, 2 Block |
+| `59E` | Cursor Blink: 1 Yes, 2 No |
+| `566`–`5FF` | the other Customization and Online Setup choices (index+1, `FF` none) |
+| `600` | check byte: sum(`566`–`5FF`) + `600` = `EA` |
+| `648`–`650` | machine serial number in EBCDIC ("78-1234567"), `651` check byte (sum = `EA`) |
+| `D00`–`D7E`, `D7F` | another check-summed block (zero by default), check byte `EA` |
+
+**Validation: POST test 8 (`F000:44F8`).** A bad sum sets `0x501` bit 7
+(config, `D00` block) or bit 6 (serial); a bad address pair sets `0x500`
+bit 7/6/5. As on the 3477, the run time then opens Offline Setup with
+"Selections have been reset to the IBM default values."
+
+**Defaults (`board.Default3486Setup`, `Default3487Setup`,
+`Default3487HGSetup`).** Captured from all-zero RAM by the firmware's own
+Setup, with the 3477's recipe: Enter (`58`) = Customize workstation;
+Down, Down, Space = Display Address 1 = 0; F3; Down, Enter = Update
+serial number; for each of the 9 rows Right×digit, Space, Left×digit,
+Down (7 8 1 2 3 4 5 6 7); F3; F3 = Exit. The 3487 images then got
+Cursor Style = Block and Blink = Yes in Online Setup > Setup display
+(`01`, Enter, Down, Right, Space, Down, Left, Space, F3). The three images
+differ only in a few choices the firmware defaults per display type.
+
+**Entering Setup (confirmed).** At run time the set-3 key `01` opens
+Online Setup ("Setup display / Browse display information / Setup
+printer / Browse printer information / Setup input devices / Setup
+calculator"); F3 exits, F7/F8 page. At power-on a key held during POST,
+in the window of about 45M–95M cycles (6–13 s at 7.48 MHz), opens
+Offline Setup ("Customize workstation / Update serial number / Test
+workstation") with the stored values kept.
+
+**Colour monitor EEPROM (3487 HC).** The monitor's own 24C02-style
+EEPROM (I2C `A0`) is not part of this range: it lives in the monitor.
+POST test 1 (`F000:45FE`) checks it from the second power-on on (counter
+`0x2F4` non-zero): its sum, then byte `0x30` must be `AA` (front-of-screen
+alignment done at the factory). A restored or unaligned EEPROM stops POST
+with "FOS" (status-row letter "D"). The emulator's colour monitor
+therefore starts with a factory image (`board.Default3487HCEEPROM`); an
+erased one booted only once. There is no warm-start state: the POST
+state in `0x500`–`0x55F` is rebuilt at every power-on and stale values
+there do not matter (checked by zeroing it), so the saved file is not
+scrubbed.

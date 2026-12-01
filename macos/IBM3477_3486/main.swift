@@ -1,13 +1,14 @@
-// IBM 3477 — native macOS app for the emulated InfoWindow terminal.
+// IBM 3477/3486 — native macOS app for the emulated InfoWindow terminal.
 //
-// The emulator and its web page stay in Go (cmd/appwebibm3477). This app
+// The emulator and its web page stay in Go (cmd/appwebibm3477_3486). This app
 // replaces the browser tab: it starts the Go program as a hidden child in
 // -embedded mode, reads the page URL from its stdout and shows the page in
 // a WKWebView inside a normal Cocoa window with Dock icon and menus.
 //
-//   IBM3477.app/Contents/MacOS/
-//     IBM3477          this program (AppKit)
-//     appwebibm3477    the Go server, started as  appwebibm3477 -embedded
+//   IBM3477_3486.app/Contents/MacOS/
+//     IBM3477_3486        this program (AppKit)
+//     appwebibm3477_3486  the Go server, started as
+//                         appwebibm3477_3486 -embedded
 //
 // Lifetime: the child's stdin is a pipe whose write end only this process
 // holds. When the app quits, crashes or is killed the kernel closes it, the
@@ -26,8 +27,8 @@ import AppKit
 
 /// Name of the Go server inside Contents/MacOS, and where to look for it
 /// when the bundle does not carry its own copy.
-let serverName = "appwebibm3477"
-let serverFallback = "/usr/local/bin/appwebibm3477"
+let serverName = "appwebibm3477_3486"
+let serverFallback = "/usr/local/bin/appwebibm3477_3486"
 
 /// The stdout line of the server that carries the page URL (embedded.go).
 let urlPrefix = "APPURL "
@@ -37,7 +38,7 @@ let startupTimeout: TimeInterval = 30
 
 // MARK: - Server process
 
-/// Runs appwebibm3477 -embedded and reports its URL or its failure.
+/// Runs appwebibm3477_3486 -embedded and reports its URL or its failure.
 final class Server {
     private let process = Process()
     private let stdinPipe = Pipe()
@@ -69,7 +70,7 @@ final class Server {
 
     func start() throws {
         guard let exe = Server.executable() else {
-            throw NSError(domain: "IBM3477", code: 1, userInfo: [
+            throw NSError(domain: "IBM3477_3486", code: 1, userInfo: [
                 NSLocalizedDescriptionKey:
                     "\(serverName) not found in the app or in \(serverFallback)."])
         }
@@ -176,12 +177,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func applicationDidFinishLaunching(_ note: Notification) {
         buildMenu()
         buildWindow()
+        quitShortcuts()
         server.onReady = { [weak self] url in self?.load(url) }
         server.onExit = { [weak self] msg in self?.fail(msg) }
         do {
             try server.start()
         } catch {
             fail(error.localizedDescription)
+        }
+    }
+
+    /// Cmd+Q quits and Cmd+W closes the window (which quits too) whatever
+    /// the page does with the key. WKWebView offers every key to the page
+    /// before the menu's key equivalents, and a page that cancels the
+    /// event (the terminal takes all keys for its keyboard) swallows them.
+    /// A local monitor sees the event before the window does, so these two
+    /// never reach the page; other Cmd keys (C, V, ...) still go there.
+    func quitShortcuts() {
+        // installed once for the app's lifetime: never removed, so its
+        // handle is not kept
+        _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
+            // Cmd alone: Caps Lock (and Fn, numeric pad) do not count,
+            // Shift, Option or Control make it another shortcut
+            let mods = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods.contains(.command),
+                  mods.isDisjoint(with: [.shift, .option, .control]) else { return ev }
+            switch ev.charactersIgnoringModifiers?.lowercased() {
+            case "q":
+                // quits from any window or sheet
+                NSApp.terminate(nil)
+                return nil
+            case "w":
+                // only for the terminal window itself: Cmd+W in the About
+                // panel or with the Save sheet open is left to AppKit
+                guard let self = self, let win = self.window,
+                      ev.window === win, win.attachedSheet == nil else { return ev }
+                win.performClose(nil)
+                return nil
+            default:
+                return ev
+            }
         }
     }
 
@@ -213,13 +248,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "IBM 3477"
+        window.title = "IBM 3477/3486"
         window.contentView = webView
         window.delegate = self
         window.collectionBehavior = [.fullScreenPrimary]
         window.minSize = NSSize(width: 640, height: 400)
         window.center()
-        // remembers size and position between runs
+        // remembers size and position between runs; the name is kept from
+        // the IBM3477 app so its saved window frame still applies
         window.setFrameAutosaveName("IBM3477Main")
         window.makeKeyAndOrderFront(nil)
 
@@ -240,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func fail(_ msg: String) {
         let a = NSAlert()
         a.alertStyle = .critical
-        a.messageText = "The IBM 3477 terminal stopped"
+        a.messageText = "The IBM InfoWindow terminal stopped"
         a.informativeText = msg
         a.runModal()
         NSApp.terminate(nil)
@@ -338,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /// its Paste item Cmd+V never reaches the page's paste field.
     func buildMenu() {
         let main = NSMenu()
-        let name = "IBM 3477"
+        let name = "IBM 3477/3486"
 
         let app = NSMenu()
         app.addItem(withTitle: "About \(name)",

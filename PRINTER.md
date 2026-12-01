@@ -145,3 +145,12 @@ which offers:
 
 Settings › Print jobs (or "Do this every time") makes one of these
 automatic.
+
+## IBM 3486 / 3487
+
+The 3486 firmware prints through the same printer port (`0x20030`/
+`0x20031`) and printer station as the 3477: with Terminal Mode
+Display-Printer (`0x566 = 3`, printer address at `0x564`, see NVRAM.md)
+the Print key makes a local copy that comes out of the port
+(`TestFirmware3486PrintKeyLocalCopy`). The emulator reads the mode and
+addresses through `board.Model.Setup`.

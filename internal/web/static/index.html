@@ -8,12 +8,22 @@
 </head>
 <body>
 <div id="toolbar">
-  <label>Terminal:</label>
-  <select id="model-select">
+  <!-- Terminal picker, as in ibm3483: kept together when the toolbar
+       wraps. terminal.js names the selected model in the titles and
+       texts marked class="model-name". -->
+  <span id="terminal-picker">
+  <label for="model-select">Terminal:</label>
+  <select id="model-select" title="The terminal to switch on; changing it while on restarts as that model">
     <option value="3477">IBM 3477</option>
     <option value="3486">IBM 3486</option>
   </select>
+  <!-- the monitor, for a model that has a choice (terminal.js fills it) -->
+  <span id="monitor-item" style="display:none">
+  <label for="monitor-select">Monitor:</label>
+  <select id="monitor-select"></select>
+  </span>
   <button id="btn-power" class="power-off" title="Switch the terminal on or off"><svg class="power-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v6M4.6 3.8a6 6 0 1 0 6.8 0"/></svg> Power on</button>
+  </span>
   <div class="sep"></div>
   <label>Host:</label>
   <input type="text" id="host-input" placeholder="hostname or IP">
@@ -49,6 +59,7 @@
 </div>
 <div id="statusbar">
   <a id="setup-link" href="#" style="display:none" title="Open the terminal's Setup (presses its Setup key)">SETUP</a>
+  <a id="calc-link" href="#" style="display:none" title="Open or close the terminal's calculator (presses Alt+F1)">CALC</a>
   <span id="status-text">Powered off</span>
   <span id="status-traffic" title="Bytes sent to / received from the host"></span>
   <span id="zoom-controls">
@@ -62,7 +73,7 @@
 <div id="modal-overlay">
   <div id="keymap-modal">
     <div class="modal-header">
-      <h2>Settings</h2>
+      <h2>Settings &ndash; <span class="model-name">IBM 3477</span></h2>
       <button class="modal-close" id="btn-settings-close">&times;</button>
     </div>
     <div class="settings-section">
@@ -71,6 +82,8 @@
         <span class="settings-item">
           <label for="color-select">Text colour:</label>
           <select id="color-select">
+            <!-- offered only for a colour model (terminal.js) -->
+            <option value="colour" id="color-option-colour">Terminal colours</option>
             <option value="green" selected>IBM Green</option>
             <option value="amber">DEC Amber</option>
             <option value="white">White</option>
@@ -88,7 +101,7 @@
           <label for="click-style">Keyboard click:</label>
           <select id="click-style">
             <option value="synthetic" selected>Synthetic</option>
-            <option value="realistic">Realistic (recorded IBM 3477)</option>
+            <option value="realistic">Realistic (recorded on an IBM 3477)</option>
           </select>
         </span>
         <span class="settings-item">
@@ -124,7 +137,7 @@
         <span class="settings-item">
           <label for="printer-device">AS/400 printer device:</label>
           <input type="text" id="printer-device" size="11" maxlength="10"
-                 placeholder="none" title="Printer device name on the host (for example PRT3477); host print jobs then print on the terminal's printer">
+                 placeholder="none" title="Printer device name on the host (for example PRT01); host print jobs then print on the terminal's printer">
           <span class="settings-hint">(next connect)</span>
         </span>
         <span class="settings-item">
@@ -142,7 +155,8 @@
       <h3>Keyboard Mapping</h3>
       <p class="settings-hint">Click a key, then press the PC key (with
       Ctrl/Shift/Alt if wanted) that should act as that key of the
-      terminal's IBM 122-key keyboard. Unmapped keys type as the key in
+      IBM 122-key keyboard of the <span class="model-name">IBM 3477</span>.
+      Unmapped keys type as the key in
       the same position.</p>
     </div>
     <div id="keymap-list"></div>

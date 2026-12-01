@@ -23,23 +23,55 @@ let cellH = 20;        // scan lines per character row, from the CRTC
 // - White high is at full brightness, so normal white was lowered by
 //   1/1.2 instead (C8C8BC -> A7A79D). The highlight now stands out 20%
 //   more.
+// - Highlighted text was made to stand out 50% more on request (Setup
+//   choices were hard to tell apart). High intensity is already at or
+//   near full brightness, so every normal colour was dimmed instead:
+//   each channel's linear light divided by 1.5, which keeps the hue.
+//   The luminance ratio high:normal grew 1.5 times (green 1.9 -> 2.9,
+//   amber 1.7 -> 2.5, white 2.6 -> 3.9, blue 2.0 -> 3.0). The old
+//   normal values were green 2AC855, amber D08A00, white A7A79D, blue
+//   508CFF.
 const PHOSPHORS = {
-  green: { normal: [0x2a, 0xc8, 0x55], high: [0x97, 0xff, 0xc2] },
+  green: { normal: [0x21, 0xa7, 0x46], high: [0x97, 0xff, 0xc2] },
   // DEC amber, as on the VT200 series (VT220): the saturated orange-amber
   // of the P3-type amber phosphor, high intensity #FFB000 (the usual
   // approximation; no official DEC RGB value exists), normal a dimmer
   // shade of the same hue
-  amber: { normal: [0xd0, 0x8a, 0x00], high: [0xff, 0xb0, 0x00] },
-  white: { normal: [0xa7, 0xa7, 0x9d], high: [0xff, 0xff, 0xff] },
+  amber: { normal: [0xad, 0x72, 0x00], high: [0xff, 0xb0, 0x00] },
+  white: { normal: [0x8b, 0x8b, 0x82], high: [0xff, 0xff, 0xff] },
   // the blue of the IBM 3279 colour display (an approximation: a bright,
   // slightly violet blue that still reads well on black)
-  blue: { normal: [0x50, 0x8c, 0xff], high: [0xa0, 0xc8, 0xff] },
+  blue: { normal: [0x41, 0x74, 0xd5], high: [0xa0, 0xc8, 0xff] },
 };
 const COLORS = {       // the colours in use, normal and high intensity
   normal: PHOSPHORS.green.normal,
   high: PHOSPHORS.green.high,
   black: [0, 0, 0],
 };
+
+// ── Colour (the 3486 with the 3487 colour monitor) ─────────────────
+//
+// While the server flags a screen color: true (the colour monitor is
+// on), every cell is drawn in its own colour (the server's colors, one
+// byte per cell) instead of a phosphor's two intensities. Colours are
+// numbered in 5250 attribute order: 0 green, 1 white, 2 red,
+// 3 turquoise, 4 yellow, 5 pink, 6 blue. COLOUR_RGB is web5250's 3279
+// palette until the server sends the terminal's (palette: 7 [r, g, b]
+// in this order).
+const COLOUR_NAMES = ['green', 'white', 'red', 'turquoise', 'yellow', 'pink', 'blue'];
+let COLOUR_RGB = [[0x00, 0xc0, 0x00], [0xff, 0xff, 0xff], [0xf0, 0x70, 0x70],
+  [0x00, 0xe0, 0xe0], [0xe0, 0xe0, 0x00], [0xff, 0x00, 0xff], [0x78, 0x90, 0xf0]];
+// COLOUR_ATTR is the colour of each 5250 attribute (index attr & 0x1F,
+// as MONO_ATTR), from IBM's attribute table as web5250 has it: 20-27
+// green, with 22/23/26 white; 28-2F red; 30-37 turquoise, with 32/33/36
+// yellow; 38-3F pink, with 3A/3B/3E blue. The non-display attributes
+// (27/2F/37/3F) keep their group's colour (they are never drawn).
+const COLOUR_ATTR = [
+  0, 0, 1, 1, 0, 0, 1, 0, // 20-27
+  2, 2, 2, 2, 2, 2, 2, 2, // 28-2F
+  3, 3, 4, 4, 3, 3, 4, 3, // 30-37
+  5, 5, 6, 6, 5, 5, 6, 5, // 38-3F
+];
 
 // User settings kept by the browser across restarts: last host and port,
 // terminal model and size, codepage and text colour (the key mapping has
@@ -74,38 +106,144 @@ if (defaults.locked) {
 hostInput.addEventListener('change', () => saveSetting('host', hostInput.value.trim()));
 portInput.addEventListener('change', () => saveSetting('port', portInput.value.trim()));
 
-// Screen sizes each model supports. The choice is the terminal type the
-// TN5250 session announces to the host (as in web5250); the emulated
-// firmware then displays whatever format the host sends. The 3486 only
-// supports 24x80 (27x132 is a 3487/3488 feature), so it is locked.
+// Screen sizes. The choice is the terminal type the TN5250 session
+// announces to the host (as in web5250); the emulated firmware then
+// displays whatever format the host sends. The server sends the sizes
+// per model and monitor (defaults.sizes, keys "3477" or "3486:color");
+// SIZES is the fallback for a server that does not. A model with one
+// size has the size select locked.
 const SIZES = {
-  '3477': [['24x80', '24×80 (IBM-3179-2)'], ['27x132', '27×132 (IBM-3477-FC)']],
-  '3486': [['24x80', '24×80 (IBM-3179-2)']],
+  '3477': ['24x80', '27x132'],
+  '3486': ['24x80'],
 };
+const SIZE_LABELS = { '24x80': '24×80 (IBM-3179-2)', '27x132': '27×132 (IBM-3477-FC)' };
+// Monitors a model can be switched on with (defaults.monitors from the
+// server, else MONITORS). The 3486 logic unit drives a 3487 colour (HC,
+// the default) or monochrome (HG) monitor, or the 3486's own (BA, mono,
+// 24x80 only); the first one listed is the default. Models without an
+// entry have no choice and no Monitor select.
+const MONITORS = { '3486': ['color', 'mono', '3486'] };
+const MONITOR_LABELS = { color: '3487 colour', mono: '3487 mono', '3486': '3486 mono' };
 const modelSelect = document.getElementById('model-select');
+const monitorSelect = document.getElementById('monitor-select');
+const monitorItem = document.getElementById('monitor-item');
 const sizeSelect = document.getElementById('size-select');
 
-function fillSizes() {
-  const opts = SIZES[modelSelect.value] || SIZES['3486'];
-  const keep = sizeSelect.value;
-  sizeSelect.innerHTML = '';
-  for (const [value, label] of opts) {
+// modelName is how the page names a model ("IBM 3486").
+function modelName(model) { return 'IBM ' + model; }
+
+// monitorsFor lists the monitor choices of a model ([] = none).
+function monitorsFor(model) {
+  const table = defaults.monitors && typeof defaults.monitors === 'object' ? defaults.monitors : MONITORS;
+  return Array.isArray(table[model]) ? table[model] : [];
+}
+// selectedMonitor is the chosen monitor, '' for a model without a choice.
+function selectedMonitor() {
+  return monitorsFor(modelSelect.value).length ? monitorSelect.value : '';
+}
+// sizesFor lists the sizes of a model with a monitor: the server's list
+// for "model:monitor", else for the model, else SIZES.
+function sizesFor(model, monitor) {
+  const t = defaults.sizes && typeof defaults.sizes === 'object' ? defaults.sizes : {};
+  return t[model + ':' + monitor] || t[model] || SIZES[model] || ['24x80'];
+}
+// displayName is what the user has in front of them: the 3486 logic
+// unit with a 3487 monitor is an IBM 3487 (its power-on logo says "3487
+// Control Program"); the picker itself still says IBM 3486.
+function displayName() {
+  const mon = selectedMonitor();
+  if (modelSelect.value === '3486' && (mon === 'color' || mon === 'mono')) return 'IBM 3487';
+  return modelName(modelSelect.value);
+}
+
+// The server lists the models whose ROMs it has (defaults.models, sorted;
+// absent from older servers: then all are offered). The picker offers
+// only these; the server logs why the others are missing.
+const availModels = Array.isArray(defaults.models) ? defaults.models : null;
+function modelUsable(model) {
+  return availModels ? availModels.includes(model) : !!SIZES[model];
+}
+for (const o of [...modelSelect.options]) { // a copy: removing changes the list
+  if (!modelUsable(o.value)) o.remove();
+}
+
+// fillMonitors rebuilds the Monitor select for the selected model and
+// shows it only when the model has a choice. The choice is kept per
+// model (settings.monitors, e.g. {"3486": "mono"}).
+function fillMonitors() {
+  const mons = monitorsFor(modelSelect.value);
+  monitorItem.style.display = mons.length ? '' : 'none';
+  monitorSelect.innerHTML = '';
+  for (const value of mons) {
     const o = document.createElement('option');
     o.value = value;
-    o.textContent = label;
+    o.textContent = MONITOR_LABELS[value] || value;
+    monitorSelect.appendChild(o);
+  }
+  const saved = (settings.monitors || {})[modelSelect.value];
+  monitorSelect.value = mons.includes(saved) ? saved : (mons[0] || '');
+}
+function saveMonitor() {
+  if (!monitorsFor(modelSelect.value).length) return;
+  saveSetting('monitors', Object.assign({}, settings.monitors, { [modelSelect.value]: monitorSelect.value }));
+}
+
+function fillSizes() {
+  const opts = sizesFor(modelSelect.value, selectedMonitor());
+  const keep = sizeSelect.value;
+  sizeSelect.innerHTML = '';
+  for (const value of opts) {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = SIZE_LABELS[value] || value;
     sizeSelect.appendChild(o);
   }
-  if (opts.some(([v]) => v === keep)) sizeSelect.value = keep;
+  if (opts.includes(keep)) sizeSelect.value = keep;
+  else sizeSelect.value = opts[0]; // a fresh list: its first size
   sizeSelect.disabled = opts.length === 1; // locked when there is no choice
+  const name = displayName();
+  sizeSelect.title = opts.length === 1
+    ? 'Terminal type announced to the host (the ' + name + ' supports only this size)'
+    : 'Terminal type the ' + name + ' announces to the host';
+}
+
+// applyModel makes every text that describes "the terminal" name the
+// selected model: the page title (the macOS and Linux apps mirror it in
+// their window title), the tooltips, the Settings dialog (elements of
+// class model-name) and the powered-off screen. It runs at start-up
+// (after all of the page is set up) and whenever the model changes.
+function applyModel() {
+  const name = displayName();
+  document.title = name + ' InfoWindow twinax terminal';
+  document.getElementById('btn-power').title = 'Switch the ' + name + ' on or off';
+  document.getElementById('setup-link').title =
+    "Open the " + name + "'s Setup (presses its Setup key)";
+  document.getElementById('calc-link').title =
+    "Open or close the " + name + "'s calculator (presses Alt+F1)";
+  updateCalcLink();
+  for (const e of document.querySelectorAll('.model-name')) e.textContent = name;
+  monitorSelect.title = 'The monitor the ' + modelName(modelSelect.value) +
+    ' is switched on with; changing it while on restarts the terminal';
+  updateColourChoice(); // "Terminal colours" only with the colour monitor
+  if (!poweredOn) drawPoweredOff();
 }
 
 modelSelect.value = defaults.model;
-if (settings.model && SIZES[settings.model]) modelSelect.value = settings.model;
+if (settings.model && modelUsable(settings.model)) modelSelect.value = settings.model;
 modelSelect.addEventListener('change', () => {
+  fillMonitors();
   fillSizes();
+  applyModel();
   saveSetting('model', modelSelect.value);
   saveSetting('size', sizeSelect.value);
 });
+monitorSelect.addEventListener('change', () => {
+  saveMonitor();
+  fillSizes();
+  applyModel();
+  saveSetting('size', sizeSelect.value);
+});
+fillMonitors();
 fillSizes();
 if (settings.size && [...sizeSelect.options].some((o) => o.value === settings.size)) {
   sizeSelect.value = settings.size;
@@ -152,12 +290,18 @@ function buildAtlas(font, base, rgb) {
 
 let lastFont = null; // the font RAM, kept to rebuild atlases on colour change
 
+// buildAtlases renders both fonts in the phosphor's normal and high
+// colour and in black (reverse image); while the colour monitor is on
+// also in the seven colours (colour[i], COLOUR_NAMES order). Monochrome
+// screens do not build those, so they cost nothing there.
 function buildAtlases(font) {
   lastFont = font;
+  const colour = colourMode();
   atlases = [0, FONT2].map((base) => ({
     normal: buildAtlas(font, base, COLORS.normal),
     high: buildAtlas(font, base, COLORS.high),
     black: buildAtlas(font, base, COLORS.black),
+    colour: colour ? COLOUR_RGB.map((rgb) => buildAtlas(font, base, rgb)) : null,
   }));
 }
 
@@ -193,6 +337,29 @@ function attrStyle(attr, statusRow, extra) {
   return MONO_ATTR[attr & 0x1F].replace('c', '');
 }
 
+// Colour state from the server's "screen" messages (all optional):
+// screenColour is the last color flag (true: the colour monitor is on,
+// draw from colors and palette whatever Settings › Text colour says;
+// false or never sent: draw with the phosphor), screenColours the last
+// per-cell colours (colors: one byte per cell, a COLOUR_NAMES index).
+// The server sends colors only when the colours change (or again after
+// a screen it had to drop), so the last one stays in use until the
+// next, or until power-off.
+let screenColour;
+let screenColours = null;
+// colourMode: the screen is drawn in colour now.
+function colourMode() { return screenColour === true; }
+
+// cellColour returns the COLOUR_NAMES index of cell n (byte offset i):
+// the server's colour, or (a cell it has no valid colour for) the colour
+// of the cell's 5250 attribute. The status row carries no 5250
+// attribute (its bit 0 is the separator line), so it falls back to green.
+function cellColour(cells, i, n, statusRow) {
+  if (screenColours && screenColours[n] < COLOUR_RGB.length) return screenColours[n];
+  if (statusRow) return 0;
+  return COLOUR_ATTR[cells[i + 1] & 0x1F];
+}
+
 // Fill colour of the copy-selection highlight.
 const SEL_FILL = 'rgba(119,255,153,0.35)';
 
@@ -215,6 +382,9 @@ function drawScreen(rows, cols, cells) {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (!atlases) return;
+  // colour mode: each cell in its 5250 colour (only once the colour
+  // glyphs exist; they are built with the font)
+  const colour = colourMode() && !!atlases[0].colour;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const i = (r * cols + c) * 3;
@@ -226,8 +396,17 @@ function drawScreen(rows, cols, cells) {
       const statusRow = r === rows - 1;
       const st = attrStyle(attr, statusRow, cells[i + 2]);
       if (st === 'n') continue; // non-display (e.g. password fields)
+      // the text colour and its glyphs: in colour the 5250 colour (it
+      // replaces high intensity: 0x22 is white), else the phosphor's
+      // normal or high shade
       const high = st.includes('h');
-      const fg = high ? COLORS.high : COLORS.normal;
+      let fg = high ? COLORS.high : COLORS.normal;
+      let glyphs = high ? set.high : set.normal;
+      if (colour) {
+        const ci = cellColour(cells, i, r * cols + c, statusRow);
+        fg = COLOUR_RGB[ci];
+        glyphs = set.colour[ci];
+      }
       const reverse = st.includes('r');
       if (reverse) {
         ctx.fillStyle = rgbCSS(fg);
@@ -235,11 +414,16 @@ function drawScreen(rows, cols, cells) {
       }
       const hidden = st.includes('b') && !blinkOn;
       if (!hidden && code !== 0x00 && code !== 0x40) {
-        const atlas = reverse ? set.black : (high ? set.high : set.normal);
+        const atlas = reverse ? set.black : glyphs;
         ctx.drawImage(atlas, code * GLYPH_W, 0, cellW, cellH, x, y, cellW, cellH);
       }
       ctx.fillStyle = rgbCSS(reverse ? COLORS.black : fg);
       if (st.includes('u')) ctx.fillRect(x, y + cellH - 2, cellW, 1); // underline
+      // Column separators (30-36) are drawn only in colour, as web5250
+      // (and tn5250) draw them: as an underline. A 3477 shows none.
+      else if (colour && !statusRow && MONO_ATTR[attr & 0x1F].includes('c')) {
+        ctx.fillRect(x, y + cellH - 2, cellW, 1);
+      }
 
     }
   }
@@ -270,10 +454,28 @@ function drawScreen(rows, cols, cells) {
       }
     }
   }
-  // cursor: an underscore on the cursor cell, blinking
-  if (cursor.on && blinkOn && cursor.row < rows && cursor.col < cols) {
-    ctx.fillStyle = rgbCSS(COLORS.high);
-    ctx.fillRect(cursor.col * cellW, cursor.row * cellH + cellH - 3, cellW, 2);
+  // Cursor on the cursor cell: an underscore (the 3477, and whenever the
+  // server does not say), or a block when the server sends cursorBlock:
+  // true, with the cell's character drawn dark inside it. It blinks
+  // unless the server sends cursorBlink: false. In colour it takes the
+  // cell's colour, else the phosphor's high shade.
+  const curShown = cursor.blink === false || blinkOn;
+  if (cursor.on && curShown && cursor.row < rows && cursor.col < cols) {
+    const ci = (cursor.row * cols + cursor.col) * 3;
+    const curRGB = colour ? COLOUR_RGB[cellColour(cells, ci, ci / 3, cursor.row === rows - 1)] : COLORS.high;
+    ctx.fillStyle = rgbCSS(curRGB);
+    if (cursor.block) {
+      const x = cursor.col * cellW, y = cursor.row * cellH;
+      ctx.fillRect(x, y, cellW, cellH);
+      const code = cells[ci];
+      if (code !== 0x00 && code !== 0x40 &&
+          attrStyle(cells[ci + 1], cursor.row === rows - 1, cells[ci + 2]) !== 'n') {
+        const black = atlases[cells[ci + 1] & 0x80 ? 1 : 0].black;
+        ctx.drawImage(black, code * GLYPH_W, 0, cellW, cellH, x, y, cellW, cellH);
+      }
+    } else {
+      ctx.fillRect(cursor.col * cellW, cursor.row * cellH + cellH - 3, cellW, 2);
+    }
   }
 }
 
@@ -357,7 +559,9 @@ function drawPoweredOff() {
   ctx.fillStyle = rgbCSS(COLORS.normal.map((v) => Math.round(v * 0.55)));
   ctx.font = '28px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(poweredOn ? '' : 'Powered off', canvas.width / 2, canvas.height / 2);
+  // the model the power button will switch on
+  ctx.fillText(poweredOn ? '' : displayName() + ' powered off',
+    canvas.width / 2, canvas.height / 2);
 }
 
 function open() {
@@ -369,8 +573,15 @@ function open() {
     else if (m.type === 'screen') {
       if (m.cellh) cellH = m.cellh;
       if (m.cellw) cellW = m.cellw;
-      cursor = { row: m.currow, col: m.curcol, on: m.curon };
+      // cursorBlock / cursorBlink: the 3486/3487's Setup choices of
+      // cursor style and blink. The server leaves both out for the 3477,
+      // which keeps its blinking underline; for the 3486/3487 a steady
+      // cursor (cursorBlink false) may be an underline or a block.
+      const block = m.cursorBlock === true;
+      cursor = { row: m.currow, col: m.curcol, on: m.curon, block: block,
+        blink: m.cursorBlink !== false };
       if (m.lines) screenLines = m.lines;
+      onScreenColour(m);
       drawScreen(m.rows, m.cols, b64(m.cells));
       statusLED.textContent = 'LED ' + m.led.toString(16).toUpperCase().padStart(2, '0');
     } else if (m.type === 'printjob') {
@@ -379,6 +590,8 @@ function open() {
       onPrinters(m);
     } else if (m.type === 'jobfile') {
       onJobFile(m);
+    } else if (m.type === 'power') {
+      onPowerMessage(m);
     } else if (m.type === 'sound') {
       playSound(m);
     } else if (m.type === 'traffic') {
@@ -417,17 +630,29 @@ function setPowered(on) {
   if (!on) toneOff();
   // SETUP (status bar) is only offered while the terminal is on
   document.getElementById('setup-link').style.display = on ? '' : 'none';
+  updateCalcLink();
   powerBtn.innerHTML = POWER_ICON + (on ? ' Power off' : ' Power on');
   powerBtn.className = on ? 'power-on' : 'power-off';
   if (!on) {
     lastScreen = null; // stop blink redraws of the old screen
+    resetScreenColour(); // the next terminal reports its own
     drawPoweredOff();
   }
 }
 
+// updateCalcLink shows CALC (status bar) while a 3486/3487 is on: only
+// its firmware has the calculator. The model is the running one when the
+// server has reported it ("model:monitor"), else the selected one.
+function updateCalcLink() {
+  const model = runningModel ? runningModel.split(':')[0] : modelSelect.value;
+  document.getElementById('calc-link').style.display =
+    poweredOn && model === '3486' ? '' : 'none';
+}
+
 function powerOn() {
-  send({ type: 'power', model: modelSelect.value, codepage: codepageSelect.value,
-    printKey: printKeySelect.value });
+  // monitor: '' for a model without a choice (the server's default)
+  send({ type: 'power', model: modelSelect.value, monitor: selectedMonitor(),
+    codepage: codepageSelect.value, printKey: printKeySelect.value });
   canvas.focus();
 }
 
@@ -439,8 +664,54 @@ powerBtn.onclick = () => {
     powerOn();
   }
 };
-// Changing the model while on restarts the terminal as the new model.
+// Changing the model or the monitor while on restarts the terminal with
+// the new choice.
 modelSelect.addEventListener('change', () => { if (poweredOn) powerOn(); });
+monitorSelect.addEventListener('change', () => { if (poweredOn) powerOn(); });
+
+// The server answers every power and poweroff request with
+// {type:'power', model, on} ('on' omitted when false), after the status
+// text that explains it. The picker and the power button follow it, so
+// the page is right also when a request fails:
+//  - on, same model as before: switching models failed (e.g. no ROMs)
+//    and the old terminal kept running, with its host session; the
+//    picker goes back to the model that runs.
+//  - on, another model: a fresh start; any host session was hung up.
+//  - off: powered off, or a power-on failed (the status bar says why);
+//    model is the one that failed, or the server's default.
+// The reply's monitor (for a model with a choice) sets the Monitor select
+// the same way. "Same as before" means same model and monitor.
+let runningModel = ''; // "model:monitor" while on
+function onPowerMessage(m) {
+  if (m.model && m.model !== modelSelect.value &&
+      [...modelSelect.options].some((o) => o.value === m.model)) {
+    // a programmatic change fires no 'change' event, so this cannot
+    // start another power request
+    modelSelect.value = m.model;
+    fillMonitors();
+    saveSetting('model', modelSelect.value);
+  }
+  if (m.monitor && monitorsFor(modelSelect.value).includes(m.monitor) &&
+      m.monitor !== monitorSelect.value) {
+    monitorSelect.value = m.monitor; // no 'change' event either
+    saveMonitor();
+  }
+  fillSizes();
+  saveSetting('size', sizeSelect.value);
+  if (m.on) {
+    const running = (m.model || '') + ':' + selectedMonitor();
+    if (running !== runningModel) {
+      setHostConnected(false);
+      resetScreenColour(); // a restart: the new terminal reports its own
+    }
+    runningModel = running;
+  } else {
+    runningModel = '';
+    setHostConnected(false);
+  }
+  setPowered(!!m.on);
+  applyModel();
+}
 
 // Connect / Disconnect: the button follows the host session state, which
 // the server reports in status messages.
@@ -704,6 +975,7 @@ const ALL_FUNCTIONS = [
   'Clear', 'FieldExit', 'FieldPlus', 'FieldMinus', 'Dup',
   'Reset', 'EraseEOF', 'ErInp', 'Home', 'Insert', 'Delete', 'BackTab',
   'CrSel', 'Hex', 'FieldMark', 'Rule', 'Jump', 'Setup', 'Record', 'Play',
+  'Calc',
 ];
 
 // Keys whose position on the terminal keyboard is not confirmed yet; the
@@ -739,6 +1011,7 @@ const FUNCTION_DESCRIPTIONS = {
   'Rule': 'Rule - show the ruler line (terminal local)',
   'Jump': 'Jump - switch display session (terminal local)',
   'Setup': 'Setup - the terminal setup menu (also: click SETUP below the screen)',
+  'Calc': 'Calculator (3486/3487 only; Alt+F1 on the terminal, also: click CALC below the screen)',
   'Record': 'Record keystrokes (terminal local)',
   'Play': 'Play back recorded keystrokes (terminal local)',
 };
@@ -800,6 +1073,15 @@ function onKey(ev, down) {
     if (down) armPaste();
     return;
   }
+  // In the native macOS app a Cmd combination that is not mapped to a
+  // terminal function is left to the app: no preventDefault. WKWebView
+  // offers every key to the page first and drops the menu's key
+  // equivalent when the page cancels the event, so cancelling it here
+  // made Cmd+Q (Quit), Cmd+W, Cmd+H and Cmd+M do nothing. In a plain
+  // browser such keys stay cancelled: Cmd+R would reload the page and
+  // drop the session, Cmd+P and Cmd+S would open browser dialogs.
+  if (IS_MAC && ev.metaKey && !keymap[getKeyId(ev)] && !activeFn[ev.code] &&
+      document.documentElement.classList.contains('native-app')) return;
   ev.preventDefault();
   if (down) {
     const fn = keymap[getKeyId(ev)];
@@ -971,6 +1253,16 @@ document.getElementById('setup-link').onclick = (ev) => {
   canvas.focus();
 };
 
+// CALC presses Alt+F1 (fn:Calc), which opens the 3486/3487's calculator
+// and, pressed again, closes it. Held like SETUP above.
+document.getElementById('calc-link').onclick = (ev) => {
+  ev.preventDefault();
+  if (!poweredOn) return; // hidden while off; ignore a stray click
+  sendKey('fn:Calc', true);
+  setTimeout(() => sendKey('fn:Calc', false), 150);
+  canvas.focus();
+};
+
 // Host codepage (EBCDIC <-> characters), kept in the browser like web5250.
 const codepageSelect = document.getElementById('codepage-select');
 try {
@@ -981,8 +1273,23 @@ codepageSelect.addEventListener('change', () => {
   try { localStorage.setItem('webibm3477-codepage', codepageSelect.value); } catch (e) { /* private mode */ }
 });
 
-// Text colour (Settings > Display): IBM green, DEC amber, white or 3279 blue.
+// Text colour (Settings > Display): the phosphor of a monochrome screen
+// (the 3477, and the 3486 with a mono monitor): IBM green, DEC amber,
+// white or 3279 blue. With the 3487 colour monitor the terminal's own
+// colours are drawn whatever is chosen here, so the select then shows
+// "Terminal colours" (value 'colour') and is locked; the saved phosphor
+// comes back with a mono monitor.
 const colorSelect = document.getElementById('color-select');
+// "Terminal colours" is taken out of the list while no colour monitor is
+// on (an <option hidden> still shows in Safari's menu).
+const colourOption = document.getElementById('color-option-colour');
+
+// colourMonitor: the colour monitor is chosen, or the screen is colour.
+function colourMonitor() { return selectedMonitor() === 'color' || colourMode(); }
+
+// applyColor sets the phosphor colour. For 'colour' it is IBM green,
+// used for what has no cell colour (the status separator line and the
+// powered-off hint).
 function applyColor(name) {
   const p = PHOSPHORS[name] || PHOSPHORS.green;
   COLORS.normal = p.normal;
@@ -991,10 +1298,63 @@ function applyColor(name) {
   if (lastScreen) drawScreen(lastScreen.rows, lastScreen.cols, lastScreen.cells);
   else if (!poweredOn) drawPoweredOff();
 }
+
+// updateColourChoice shows "Terminal colours" while the colour monitor
+// is on, else the saved phosphor (IBM green when none was saved).
+function updateColourChoice() {
+  const colour = colourMonitor();
+  if (colourOption) {
+    if (colour && colourOption.parentNode !== colorSelect) {
+      colorSelect.insertBefore(colourOption, colorSelect.firstChild);
+    } else if (!colour && colourOption.parentNode) {
+      colourOption.parentNode.removeChild(colourOption);
+    }
+  }
+  colorSelect.disabled = colour;
+  colorSelect.title = colour
+    ? "The 3487 colour monitor shows the terminal's own colours; choose a mono monitor for a phosphor colour"
+    : 'Phosphor colour of the monochrome screen';
+  const want = colour ? 'colour' : (PHOSPHORS[settings.color] ? settings.color : 'green');
+  if (want !== colorSelect.value) {
+    colorSelect.value = want;
+    applyColor(want);
+  }
+}
+
+// resetScreenColour forgets the colour state of the terminal that ran:
+// at power-off, and when another model or monitor starts.
+function resetScreenColour() {
+  screenColour = undefined;
+  screenColours = null;
+}
+
+// onScreenColour takes the optional colour fields of a "screen" message
+// (see screenColour above) before it is drawn. A field that is absent
+// leaves the last value in place: colors comes only with changed colours,
+// palette now and then. The colour glyphs are rebuilt when colour
+// starts or the palette changes.
+function onScreenColour(m) {
+  let rebuild = false;
+  if (typeof m.color === 'boolean' && m.color !== screenColour) {
+    screenColour = m.color;
+    rebuild = true;
+    updateColourChoice(); // shows "Terminal colours" while in colour
+  }
+  if (m.colors) screenColours = b64(m.colors);
+  if (Array.isArray(m.palette) && m.palette.length === COLOUR_RGB.length &&
+      m.palette.join() !== COLOUR_RGB.join()) {
+    COLOUR_RGB = m.palette;
+    rebuild = true;
+  }
+  if (rebuild && lastFont) buildAtlases(lastFont);
+}
+
 if (settings.color && PHOSPHORS[settings.color]) colorSelect.value = settings.color;
 applyColor(colorSelect.value);
+updateColourChoice();
 colorSelect.addEventListener('change', () => {
-  saveSetting('color', colorSelect.value);
+  // only phosphors can be chosen ('colour' is locked)
+  if (PHOSPHORS[colorSelect.value]) saveSetting('color', colorSelect.value);
   applyColor(colorSelect.value);
 });
 
@@ -1360,6 +1720,6 @@ for (const b of document.querySelectorAll('#toolbar button')) {
 const versionLabel = document.getElementById('version-label');
 if (versionLabel && defaults.version) versionLabel.textContent = defaults.version;
 
-drawPoweredOff();
+applyModel(); // also draws the powered-off screen
 open();
 

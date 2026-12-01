@@ -33,6 +33,26 @@ type Snapshot struct {
 	LED  uint8  // POST/error code register (0x20010)
 	// Sound is the speaker state (tone on/off, volume, clicks so far)
 	Sound board.Sound
+	// Color is true when the terminal has a colour display (model 3487).
+	// Colors then holds one colour index per cell (rows*cols, row-major:
+	// board.ColorGreen 0, White 1, Red 2, Turquoise 3, Yellow 4, Pink 5,
+	// Blue 6; board.ColorNone 0xFF = derive from the attribute) and
+	// Palette the RGB of each index. The attribute byte in Cells is the
+	// 5250 attribute's low 5 bits on every model (board.Normalize), so
+	// on a colour display it also names the colour (22 white = high
+	// intensity on a mono rendering). Colors is nil on monochrome models.
+	Color   bool
+	Colors  []byte
+	Palette *[7][3]uint8
+	// CursorBlock/CursorBlink: the cursor shape the firmware set
+	// (Setup display > Cursor; board.Video.CursorShape). Both false
+	// (underline, steady) on the 3477, where the bits are not decoded.
+	CursorBlock, CursorBlink bool
+	// RepeatDelay/RepeatPeriod are the keyboard auto-repeat timing the
+	// firmware set (board.Keyboard.Typematic; the 3486's Setup input
+	// devices > Keyboard Typematic): a page that repeats a held key
+	// itself should use them. Zero before the firmware set one.
+	RepeatDelay, RepeatPeriod time.Duration
 }
 
 // Machine is a running terminal.
@@ -63,9 +83,12 @@ type Machine struct {
 	// copying (SetCodepage)
 	decode *[256]rune
 
-	// non-volatile setup memory persistence (nvram.go)
+	// non-volatile setup memory persistence (nvram.go), and the colour
+	// monitor's adjustment EEPROM (eePath "" = not kept)
 	nvPath string
 	lastNV []byte
+	eePath string
+	lastEE []byte
 
 	// Key clicks the firmware makes for pasted keys are not played: only
 	// typing clicks. boardClicks is the firmware's click count last seen,
@@ -83,10 +106,19 @@ type Machine struct {
 }
 
 // New builds a terminal of the given model with ROMs from roms.
-func New(model string, roms fs.FS) (*Machine, error) {
-	m, ok := board.Models[model]
-	if !ok {
+func New(model string, roms fs.FS) (*Machine, error) { return NewMonitor(model, "", roms) }
+
+// NewMonitor is New with a monitor choice for a model that has them (the
+// 3486: board.MonitorColor "color", the default, a 3487 HC; MonitorMono
+// "mono", a 3487 HG; Monitor3486 "3486", the original 3486 BA). "" is
+// the model's default. All monitors of a model share its nvram.bin.
+func NewMonitor(model, monitor string, roms fs.FS) (*Machine, error) {
+	if _, ok := board.Models[model]; !ok {
 		return nil, errUnknownModel(model)
+	}
+	m, err := board.MonitorModel(model, monitor)
+	if err != nil {
+		return nil, err
 	}
 	b, err := board.New(m, roms)
 	if err != nil {
@@ -102,6 +134,7 @@ func New(model string, roms fs.FS) (*Machine, error) {
 	mach.hostJobs = make(chan []byte, 4)
 	mach.SetCodepage("")
 	mach.nvPath = mach.loadNVRAM(model)
+	mach.eePath = mach.loadEEPROM(model)
 	return mach, nil
 }
 
@@ -198,9 +231,14 @@ type publisher struct {
 	lastFont  []byte
 	lastGeom  [3]int // rows, cols, cell height
 	lastLED   uint8
-	lastCur   [3]int
+	lastCur   [7]int
 	lastSound board.Sound
 	lastCheck time.Time
+
+	// colScratch/lastColors: per-cell colours (colour displays), as
+	// scratch/lastCells
+	colScratch []byte
+	lastColors []byte
 }
 
 func newPublisher() *publisher { return &publisher{lastLED: 0xFF} }
@@ -218,11 +256,20 @@ func (p *publisher) check(m *Machine, now time.Time) *Snapshot {
 	p.lastCheck = now
 	rows, cols, ch, cells := m.b.Video.ScreenTo(p.scratch)
 	p.scratch = cells
+	// one cell format for every model (3486/3487 video RAM differs)
+	colors := m.b.Video.Normalize(cells, cols, p.colScratch)
+	p.colScratch = colors
 	led := m.b.IO.LED()
 	crow, ccol, con := m.b.Video.Cursor()
-	cur := [3]int{crow, ccol, btoi(con)}
+	block, blink, _ := m.b.Video.CursorShape()
+	rdelay, rperiod, rok := m.b.IO.Keyboard().Typematic()
+	if !rok {
+		rdelay, rperiod = 0, 0
+	}
+	cur := [7]int{crow, ccol, btoi(con), btoi(block), btoi(blink), int(rdelay), int(rperiod)}
 	geom := [3]int{rows, cols, ch}
-	cellsChanged := geom != p.lastGeom || !bytes.Equal(cells, p.lastCells)
+	cellsChanged := geom != p.lastGeom || !bytes.Equal(cells, p.lastCells) ||
+		!bytes.Equal(colors, p.lastColors)
 	fontRAM := m.b.Video.FontRAM()
 	fontChanged := !bytes.Equal(fontRAM, p.lastFont)
 	if !cellsChanged && !fontChanged && led == p.lastLED && cur == p.lastCur && snd == p.lastSound {
@@ -232,12 +279,21 @@ func (p *publisher) check(m *Machine, now time.Time) *Snapshot {
 		// the published cells belong to the snapshot: a copy, never
 		// the scratch buffer reused at the next check
 		p.lastCells = append([]byte(nil), cells...)
+		if colors != nil {
+			p.lastColors = append([]byte(nil), colors...)
+		}
 		p.lastText = screenText(p.lastCells, cols, m.decode)
 		p.lastGeom = geom
 	}
 	s := &Snapshot{Rows: rows, Cols: cols, CellWidth: m.b.Video.CellWidth(cols),
 		CellHeight: ch, CursorRow: crow, CursorCol: ccol, CursorOn: con,
 		Cells: p.lastCells, LED: led, Text: p.lastText, Sound: snd}
+	if m.b.Model.Color {
+		pal := board.Palette // each snapshot gets its own copy
+		s.Color, s.Colors, s.Palette = true, p.lastColors, &pal
+	}
+	s.CursorBlock, s.CursorBlink = block, blink
+	s.RepeatDelay, s.RepeatPeriod = rdelay, rperiod
 	if fontChanged {
 		p.lastFont = append([]byte(nil), fontRAM...)
 		s.Font = p.lastFont

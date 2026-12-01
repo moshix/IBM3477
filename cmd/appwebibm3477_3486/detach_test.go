@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 )
@@ -30,10 +31,10 @@ func TestRelayUntilReady(t *testing.T) {
 	}
 }
 
-// buildApp compiles appwebibm3477 into a temp directory.
+// buildApp compiles appwebibm3477_3486 into a temp directory.
 func buildApp(t *testing.T) string {
 	t.Helper()
-	exe := filepath.Join(t.TempDir(), "appwebibm3477")
+	exe := filepath.Join(t.TempDir(), "appwebibm3477_3486")
 	if out, err := exec.Command("go", "build", "-o", exe, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
@@ -70,9 +71,10 @@ func TestBackgroundStart(t *testing.T) {
 		t.Fatalf("no URL in output:\n%s", out)
 	}
 	url, host := m[0], m[1]
+	// every line the launcher prints fits in 79 columns, the URL's too
 	for _, line := range strings.Split(string(out), "\n") {
-		if len(line) > 79 && !strings.Contains(line, "serving IBM") && !strings.Contains(line, url) {
-			t.Errorf("line longer than 79 columns: %q", line)
+		if n := utf8.RuneCountInString(line); n > 79 {
+			t.Errorf("line of %d columns: %q", n, line)
 		}
 	}
 
@@ -121,5 +123,11 @@ func TestBackgroundStartFails(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "ROMs not found") {
 		t.Errorf("error not shown:\n%s", out)
+	}
+	// the error names a temporary directory: still within 79 columns
+	for _, line := range strings.Split(string(out), "\n") {
+		if n := utf8.RuneCountInString(line); n > 79 {
+			t.Errorf("line of %d columns: %q", n, line)
+		}
 	}
 }

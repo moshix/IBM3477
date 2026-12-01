@@ -9,9 +9,8 @@ and from running the firmware in the emulator (`cmd/probe`).
   plausible, not verified.
 - **Address format:** physical addresses are 5 hex digits (`0x0AA0`).
   ROM code addresses are `segment:offset`.
-- **3486 addresses:** they use the corrected segment map (the dump holds
-  A000, B000, E000 and F000). Older notes that said 8000/9000 mean
-  A000/B000.
+- **3486 addresses:** they refer to the complete dump `IBM3486.bin`
+  (segments 8000–F000).
 
 See also [INTERRUPTS.md](INTERRUPTS.md) for the interrupt system.
 
@@ -163,94 +162,108 @@ instead of halting.
 
 ---
 
-## IBM 3486
+## IBM 3486 / 3487 (IBM3486.bin)
 
-The 3486 dump is incomplete: segments 8000, 9000, C000 and D000 are
-missing (see README). The map below comes from static analysis of the
-segments we do have.
+`IBM3486.bin` is the complete 512K dump, mapped at `0x80000`–`0xFFFFF`
+(segments 8000–F000). The firmware's own check is the 16-bit word sum of
+the whole image = `0x619A`. The same ROM serves the 3486 and the 3487
+(and, on other boards, the 3476/3477: model tables at `F000:FF40` and
+`F000:FF80`). The emulator's "3486" model is in `internal/board/models.go`
+(`Model3486`, `MonitorModel`). Everything here was confirmed by running
+the ROM unmodified in the emulator unless marked otherwise.
 
-### Overview
+### Identity: straps and monitor
 
-| Range | Size | What | Conf. |
+| Straps `0x2000A` | `0x504` display type | Model (suffix table `F000:FF4C`) | Logo at power-on | Emulator |
+|---|---|---|---|---|
+| `0x42` | 2 (1 if `0x2012F` bit 1 = 1) | 3486 BA, mono, 24x80 only | "3486 Control Program", "3486 Microcode © Copyright IBM Corp. 1989 1992." | `Monitor3486` |
+| `0x4A` + monitor ID bit 1 | 3 | 3487 HG, mono (green), 24x80 and 27x132 | "3487 Control Program" | `MonitorMono` |
+| `0x4A` | 4 | 3487 HA | "3487 Control Program" | — |
+| `0x48` | 5 | 3487 HW | "3487 Control Program" | — |
+| `0x4C` | 6 | 3487 HC, **colour**, 24x80 and 27x132, monitor on the I2C bus | "3487 Control Program" | `MonitorColor` (default) |
+| `0x44` | 7 | "XXX": POST fails | — | — |
+| `0x46`, `0x40` | `0x505 = FF` | rejected: LED blink loop `F000:0AFF` | — | — |
+
+- Bits 1–3 select the display type (`F000:09CE`–`0AF2`). The monitor ID
+  is `0x2012F` bit 1, read at `F000:09EC` / `0A25` (`Model.MonitorID`).
+- Bit 6 **clear** = a 3487 feature card is fitted (`F000:0F5E`); POST test
+  3 (`F000:2EE6`) then wants the ID word `3487` at `6000:0000` and
+  memory at `0x30000`, else error "EXP" / `C1`. Bit 6 is set in every
+  emulated variant.
+- `0x20145` bit 7 = board revision. Set: keyboard on vector `0Eh`, the
+  second port on `0Dh`, two twinax channels (3477-compatible, emulated).
+  Clear: keyboard `0Fh`, second port `0Eh`, a third twinax channel at RAM
+  `0x1A0` and registers `0x2000B`/`0D`/`0F` (`F000:1692`, `1925`,
+  `3134`, `D000:14AE`).
+
+### POST
+
+Script interpreter `F000:04DA` (script `F000:0038` for start mode 0,
+test table `F000:0007`: flag word + test number per step). Test number
+*n* → far-call index `cs:[0x125E+2n]` → routine `ss:[4·index+0x2F7C]`.
+POST state: `0x500`–`0x55F` (`0050:0000`), DS=SS=3800.
+
+| Test | Routine | What | Emulation |
 |---|---|---|---|
-| `0x00000`–`0x1FFFF` | 128K | RAM: system, configuration, video | likely |
-| `0x20000`–`0x201FF` | — | I/O and video gate arrays (same as the 3477, with extra registers) | confirmed |
-| `0x30000`–`0x37FFF` | 32K | Expansion RAM, tested when the expansion card is present (`F000:2FEB`) | likely |
-| `0x38000`–`0x4FFFF` | 96K | System RAM (stack `SS=3800`) | likely |
-| `0x60000`–`0x7FFFF` | 128K | Expansion ROM (3487 feature card). ID word `0x3487` at `6000:0000` (`F000:2FBF`); checksum `0x619A` (`F000:3043`); "EXP" error if missing | likely |
-| `0x80000`–`0xFFFFF` | 512K | ROM `3486.bin`. Word sum must be `0x619A` (`F000:2B97`). The dump holds only A000, B000, E000, F000 | confirmed |
+| 1 | `F000:45FE` | colour monitor EEPROM (I2C `A0`), display type 6 only and only when the power-on counter `0x2F4` is non-zero: its sum, then byte `0x30` = `AA` (front-of-screen alignment done; `55` = not aligned) else "FOS", letter "D", POST stops | `Model.DefaultEEPROM` (`Default3487HCEEPROM`) |
+| 2 | `F000:2C72` | RAM test (table `F000:2EBC`) | — |
+| 3 | `F000:2EE6` | 3487 feature card ("EXP") | skipped by strap bit 6 |
+| 4 | `F000:30CE` | twinax wrap ("COM"), as 3477 test 3 | `twinax.go` |
+| 6 | `F000:3AF8` | video analyser + sync timing ("VDO") | `Model.VideoTest`, `VsyncCycles`, `SyncPolarity` |
+| 8 | `F000:44F8` | setup sums (see NVRAM) | — |
+| 9 | `F000:4C20` | keyboard port wrap (`0x20012`) | `keyboard.go` wrap |
+| 10 | `F000:4C5D` | second port wrap (`0x20144`, "MWP"/"KWP") | `IOGA.aux` |
 
-### RAM in detail
+Error display: `F000:0B14` prints letters from `F000:0192` ("CLDI12KM01")
+for the bits of `[0x51B]:[0x51F]`, and a 3-letter code is kept at
+`0x520`. `[0x505] = FF` loops forever in `F000:0AFF` (LED `9B` blink).
 
-POST clears RAM from a table at `F000:2EBC` (segment, offset, word count)
-using the loop at `F000:2DCA`.
+Video test detail: `F000:3F44` strobes `0x2012F` bit 7, then times the
+vertical sync pulse and the gap (`F000:3FFD`/`401C`, windows per display
+type and mode at `F000:4318`): types 1/2 want a pulse of 3–9 polling
+loops (about 550–1300 emulated cycles, `VsyncCycles = 850`), types 3–5
+16–18 with negative polarity (`0x20128` bit 3, copied to `0x546`), type
+6 2–65. The expected signature is at `[BP+1Bh]`.
 
-| Address | Contents | Conf. |
+### Memory map
+
+| Range | What | Conf. |
 |---|---|---|
-| `0x00000`–`0x0003F` | Interrupt vector table (16 vectors); `F000:2E73` fills 1–16 with a RAM stub | likely |
-| `0x00060`–`0x0027F` | Twinax descriptor blocks (32 bytes, ending in `0x84`), loaded from `E000:2716`–`2805` | likely |
-| `0x00180` | Twinax block, display session 1 (data `DS=00D8`, ack via `0x20000`, address `SS:[0x3DC]&7`) | likely |
-| `0x00190` | Twinax block, display session 2 (`DS=0292`, ack via `0x20001`, address `SS:[0x3DD]`) | likely |
-| `0x00190`/`0x001A0` | Twinax block, printer station (`DS=044C`, ack via `0x20001` or `0x2000B`, address `SS:[0x3DE]`) | likely |
-| `0x00280`–`0x004FF` | Non-volatile setup (segment `0028`): signature `ABCD`, checksum, ROM-patch record (`F000:0285`) | likely |
-| `0x00500`–`0x0055F` | POST status (segment `0050`): the only low RAM tested before the stack exists | confirmed |
-| `0x00560`–`0x00D5F` | 2K configuration (segment `0056`), read at `+7A0`–`+7FC` (`A000:DB54`) | likely |
-| `0x00D80`– | Display session 1 data (`DS=00D8`) | likely |
-| `0x02920`– | Display session 2 data (`DS=0292`) | likely |
-| `0x044C0`– | Printer session data (`DS=044C`) | likely |
-| `0x08000`–`0x1FFFF` | Video RAM, segment `0800`; cleared only during vertical sync | confirmed |
-| `0x0C204`– | Presentation space: 3-byte cells, 27×132 = 3564 cells (`0800:4204`, `F000:138D`–`13DA`) | likely |
-| `0x0EE04`– | 132-cell status row (`0800:6E04`); the CRTC register `0x20134 = 6E04` points here | likely |
-| refresh buffer | character and attribute planes `0xFA0` apart; blank = `0x20` (`B000:4846`–`486E`) | likely |
-| `0x38000`–`0x39E7F` | Stack and data (`SS=3800`, `SP=1E80`) | confirmed |
-| `0x3AF80`–`0x3BFFF` | `3800:2F80`–`3FFF`: far-call table indexed by function number (`SS:2F80+4(n-1)`), used by all cross-module calls (`lcall ss:[0x3718]` 196×, `ss:[0x3000]` 95×) | likely |
-| `0x3C080`–`0x3F07F` | RAM cleared by POST | confirmed |
-| `0x43084`–`0x469DF` | RAM cleared by POST | confirmed |
-| `0x469E0`– | ROM patch area; patches the far-call table (`F000:DB06`, `F000:DC44`) | likely |
+| `0x00000`–`0x0003F` | Vectors. Run time: 06 timer `E000:0096`, 07 `E000:0852`, 09 `E000:1786`, 0C video `E000:0002`, 0D second port `E000:CDA6`, 0E keyboard `E000:9F82` | confirmed |
+| `0x00060`–`0x0019F` | Twinax class table, microprograms and control blocks, as on the 3477 | confirmed |
+| `0x00280`–`0x00D7F` | **Non-volatile** (the RAM test skips it): setup, serial, ROM sums, counter. See NVRAM.md | confirmed |
+| `0x00500`–`0x0055F` | POST state (inside the NVRAM hole, rewritten at reset `F000:2A7C`) | confirmed |
+| `0x08000`–`0x17FFF` | Video RAM; screen at `0800:4204`, status row `0800:6E04` | confirmed |
+| `0x18000`–`0x1FFFF` | Font RAM, same layout as the 3477 | confirmed |
+| `0x38000`–`0x4FFFF` | Stack/data `SS=3800` (`SP=1E80`, `2F80`), far-call table `0x3AF80`–`0x3BFFF` | confirmed |
+| `0x60000`–`0x7FFFF` | 3487 feature card ROM (absent) | likely |
 
-### Memory-mapped hardware (beyond the 3477 set)
+Cells are 3 bytes like the 3477, but encoded differently
+(`board.Cells3486`, normalised to the 3477 format by `Video.Normalize`):
+
+| Byte | Mono (types 1–5) | Colour (type 6) |
+|---|---|---|
+| 1 attribute | 5250 attribute low 5 bits; non-display (x7/xF) = `20`/`30`; `80` = symbol font (status row) | `01` reverse, `04` underline, `08` blink, `10` column separators, `20` non-display, `80` symbol font |
+| 3 extra | `04` outside host fields and on Setup screens, else `00` | colour: bit 3 red, 2 green, 1 blue (`04` green, `0E` white, `08` red, `06` turquoise, `0C` yellow, `0A` pink, `02` blue) |
+
+Setup screens: mono uses attribute `02` for the selected choice and
+`01` for the cursor bar; colour uses yellow for selected choices, white
+for the others, blue titles, green text.
+
+Cell sizes (rule glyph in font 2 at `0C`): 3486 BA 9×16 dots (80 col);
+3487 HG 12×24 (80) and 8×19 (132); 3487 HC 12×21 (80) and 8×18 (132).
+
+### Memory-mapped hardware (differences from the 3477)
 
 | Address | Use | Conf. |
 |---|---|---|
-| `0x20000`/`0x20001` | Station acknowledge, session 1 / session 2 | likely |
-| `0x20004` (word) | Interrupt mask, saved and rewritten by handlers (`817F`/`8001`/`8000`/`0`) | likely |
-| `0x2000A` | Straps: bits 1–3 = model, bits 4–5, bit 6 (`F000:09DD`, `0EA5`, `0F6D`) | confirmed |
-| `0x2000B`/`0x2000D`/`0x2000F` | Older board revision: acknowledge/status and mask | likely |
-| `0x20010` | LED/error code (`9B` at reset, 0 when POST passes) | confirmed |
-| `0x20012`–`0x20014` | Keyboard (as on the 3477) | confirmed |
-| `0x20015` | Beeper, bit 1 | confirmed |
-| `0x20017`, `0x2001A`/`0x2001B` | Miscellaneous control | — |
-| `0x20020`–`0x2002B` | Twinax wrap/line test (`F000:3922`–`39DC`) | likely |
-| `0x20030`/`0x20031` | Small control port (`B000:CED7`, `B000:3EF2`) | — |
-| `0x20100`–`0x20117` | CRTC timing: 12 words copied from the mode record (`F000:2495`–`278E`) | confirmed |
-| `0x20121`/`0x20123` | Cursor or pointer address (`E000:BF5B`) | likely |
-| `0x20125`–`0x2012F` | 11 bytes from the mode record | confirmed |
-| `0x2012F` | Status: bit 3 = vertical sync, bits 0–1 = monitor ID | confirmed |
-| `0x20134` | Status-row start address (`6E04`) | likely |
-| `0x20136` | Written `FF` by the display interrupt (`E000:0000`) | likely |
-| `0x20138`–`0x2013B` | Address-range engine (fill/move), completion raises an interrupt | likely |
-| `0x20140`/`0x20141`/`0x20149` | Mode record bytes `23`–`25` (colour/extended) | confirmed |
-| `0x20145` | Hardware revision bit `0x80` | likely |
-
-### ROM in detail
-
-| Address | Contents | Conf. |
-|---|---|---|
-| `F000:FFF0` | Reset vector `JMP F000:0000` → `F000:01DF` | confirmed |
-| `F000:01DF` | Reset entry: `DS=SS=3800`, `SP=1E80` | confirmed |
-| `F000:0192` | POST status characters `CLDI12KM01` | confirmed |
-| `F000:01A2`/`01B0` | POST script selection per model | confirmed |
-| `F000:04DA` | POST byte-code interpreter (dispatch at `F000:05AB`) | confirmed |
-| `F000:0374`, `F000:05A6` | Far call / jump into `D000` (**missing** from the dump) | confirmed |
-| `F000:1244`, `F000:2792`, `F000:2C52` | Hardware pointer tables (`2000:0002`, `2002:0000`, `2010:0000`, `0056:0000`, `0028:0000`, `0050:0000`, `6000:0000`) | confirmed |
-| `F000:2495`–`278E` | Display mode set | confirmed |
-| `F000:27B2`–`2A10` | Mode records, 38 bytes each: 24/25, 32/33, 43/44, 27/28 and 49/50 rows at 80 or 132 columns; pointers at `F000:2A21` | confirmed |
-| `F000:2B97` | ROM checksum record: `8000`–`F000` must sum to `0x619A` | confirmed |
-| `F000:2EBC` | RAM clear table | confirmed |
-| `F000:B876` | 3487 monitor adjustment names in 5 languages | confirmed |
-| `F000:DCBC` | "NO PATCH" | confirmed |
-| `A000:3000`–`AD00` | EBCDIC message tables in English, French (~`4F00`), German (~`6200`), Italian (~`7E00`) and Spanish (~`9800`); pointer tables at `A000:4137` and nearby | confirmed |
-| `A000:3284` / `A000:32B4` | "3486 Microcode … 1989 1992" / "3487 Microcode …" | confirmed |
-| `E000:2216` | Twinax per-session command decode (`call [0x1204]`) | likely |
-| `E000:9F82` | Keyboard interrupt handler (state machine `E000:A1C8`–`A4CF`) | likely |
-| `FFFF:000E` | Last word of the ROM `0xDCBA` (bytes `BA DC`): checksum padding | confirmed |
+| `0x2000A` | straps, see above | confirmed |
+| `0x20010`/`0x20011` | tone / key click, as on the 3477 (clicks and the host alarm behave identically) | confirmed |
+| `0x20100`–`0x20117` | CRTC timing words from the mode record (`F000:2495`–`278E`) | confirmed |
+| `0x20117`/`0x20118` | cursor column/row | confirmed |
+| `0x20127` | cursor: bit 6 on, bit 5 underline (clear = block), bit 4 blink | confirmed |
+| `0x20128` | bit 3 = negative vertical sync (types 3–5) | confirmed |
+| `0x2012F` | bit 3 vertical sync, bits 0–1 I2C / monitor ID, bits 4–7 analyser | confirmed |
+| `0x20130`/`0x20134` | screen start `4204`, status row `6E04` (`4201`/`6E01` at 132 columns) | confirmed |
+| `0x20136`/`0x20138` | video range engine, as on the 3477 | confirmed |
+| `0x20144`/`0x20145`/`0x20146` | second keyboard-style port, most likely the **mouse** port (its POST wrap error is "MWP", the keyboard's "KWP"; Setup has "Setup input devices" and "Mouse Pointer" colours): data, control/status (bit 7 = board revision), acknowledge; interrupt enable `0x20007` bit 1. Nothing attached in the emulator | confirmed (registers), likely (mouse) |

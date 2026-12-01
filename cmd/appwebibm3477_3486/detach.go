@@ -1,6 +1,6 @@
 package main
 
-// Background start: appwebibm3477 returns the shell prompt at once. The
+// Background start: appwebibm3477_3486 returns the shell prompt at once. The
 // program started from the shell (the "launcher") runs a copy of itself
 // (the "server") in the background and relays the server's startup
 // output (log lines, errors, the URL) until the server reports that it
@@ -31,7 +31,7 @@ import (
 )
 
 // childEnv marks the background server process.
-const childEnv = "APPWEBIBM3477_SERVER"
+const childEnv = "APPWEBIBM3477_3486_SERVER"
 
 // readyMark is the line the server writes once it is up; it is never
 // shown to the user.
@@ -46,21 +46,24 @@ func logFilePath() string {
 	if err != nil {
 		return os.DevNull
 	}
-	return filepath.Join(dir, "appwebibm3477", "appwebibm3477.log")
+	return filepath.Join(dir, "appwebibm3477_3486", "appwebibm3477_3486.log")
 }
 
 // runInBackground starts the server copy of this program with the same
 // arguments and relays its startup output to out. It returns the exit
 // status the launcher should end with.
 func runInBackground(out io.Writer) int {
+	// what the launcher prints, its own and the server's lines, fits in
+	// 79 columns
+	out = &lineFitter{w: out}
 	exe, err := os.Executable()
 	if err != nil {
-		fmt.Fprintln(out, "appwebibm3477: cannot find own program:", err)
+		fmt.Fprintln(out, "appwebibm3477_3486: cannot find own program:", err)
 		return 1
 	}
 	pr, pw, err := os.Pipe()
 	if err != nil {
-		fmt.Fprintln(out, "appwebibm3477: pipe:", err)
+		fmt.Fprintln(out, "appwebibm3477_3486: pipe:", err)
 		return 1
 	}
 	cmd := exec.Command(exe, os.Args[1:]...)
@@ -69,7 +72,7 @@ func runInBackground(out io.Writer) int {
 	cmd.Stdout, cmd.Stderr = pw, pw
 	detachAttrs(cmd)
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(out, "appwebibm3477: cannot start server:", err)
+		fmt.Fprintln(out, "appwebibm3477_3486: cannot start server:", err)
 		return 1
 	}
 	pw.Close() // only the server holds the write end now
@@ -81,7 +84,7 @@ func runInBackground(out io.Writer) int {
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintln(out, "appwebibm3477:", err)
+		fmt.Fprintln(out, "appwebibm3477_3486:", err)
 	}
 	// the server ended during startup: report its status
 	var exit *exec.ExitError
@@ -118,7 +121,9 @@ func serverReady() {
 	}
 	if path != os.DevNull && f != nil {
 		log.Print("running in the background; quits when the last tab closes")
-		log.Printf("log: %s", shortenHome(path))
+		// the path on a line of its own, so it fits in 79 columns
+		log.Print("log file:")
+		log.Print("  " + shortenHome(path))
 	}
 	// a write to the closed pipe must fail quietly, not kill the server
 	signal.Ignore(syscall.SIGPIPE)

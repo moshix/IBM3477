@@ -21,6 +21,7 @@ import (
 
 func main() {
 	model := flag.String("model", "3477", "terminal model (3477 or 3486)")
+	monitor := flag.String("monitor", "", "3486 monitor: color (3487 HC, default), mono (3487 HG), 3486 (BA)")
 	romDir := flag.String("romdir", ".", "directory holding the ROM files")
 	cycles := flag.Uint64("cycles", 50_000_000, "CPU cycles to run")
 	top := flag.Int("top", 25, "entries to show per report")
@@ -31,22 +32,47 @@ func main() {
 	pngOut := flag.String("png", "", "write the screen, drawn with the font RAM, to this PNG file")
 	showIVT := flag.Bool("ivt", false, "log changes to interrupt vectors 00-1F")
 	ncalls := flag.Int("calls", 0, "show the last N calls (call site -> target)")
-	patch := flag.String("patch", "", "comma-separated ROM patches addr=byte "+
-		"(physical hex), e.g. F03E5=90 to skip the POST failure HLT")
-	seeds := flag.String("seeds", "", "append executed CS:IP addresses to this file "+
-		"(feed to tools/disasm3486.py --seeds)")
+	patch := flag.String("patch", "", "ROM patches addr=byte,... (physical hex), "+
+		"e.g. F03E5=90")
+	seeds := flag.String("seeds", "", "append executed CS:IP to this file "+
+		"(disasm3486.py --seeds)")
 	i2cLog := flag.Bool("i2c", false, "print the I2C bus transfer log (display type 6 EEPROM/monitor chip)")
-	nvIn := flag.String("nvram", "", "load the non-volatile setup RAM (0x1A0-0xA9F) from this file")
+	nvIn := flag.String("nvram", "", "load the model's non-volatile setup RAM from this file")
 	nvOut := flag.String("nvsave", "", "save the non-volatile setup RAM to this file at the end")
+	straps := flag.Int("straps", -1, "strap register 0x2000A, 0-255 (-1 = model default)")
+	frameHz := flag.Int("framehz", 0, "frame rate in Hz (0 = model default)")
+	vsync := flag.Int("vsync", 0, "vertical sync pulse in cycles (0 = model default)")
+	// "Usage of <full build path>" would exceed 79 columns
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage of probe:")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
-
-	m, ok := board.Models[*model]
-	if !ok {
-		fmt.Fprintln(os.Stderr, "unknown model", *model)
+	if *straps > 255 {
+		fmt.Fprintln(os.Stderr, "-straps must be 0-255 (or -1)")
 		os.Exit(2)
 	}
-	b, err := board.New(m, os.DirFS(*romDir))
+
+	m, err := board.MonitorModel(*model, *monitor)
 	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if *straps >= 0 || *frameHz > 0 || *vsync > 0 {
+		mm := *m
+		if *straps >= 0 {
+			mm.Straps = uint8(*straps)
+		}
+		if *frameHz > 0 {
+			mm.FrameHz = *frameHz
+		}
+		if *vsync > 0 {
+			mm.VsyncCycles = *vsync
+		}
+		m = &mm
+	}
+	b, err := board.New(m, os.DirFS(*romDir))
+	if err != nil { // ROM missing or bad
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -190,7 +216,8 @@ func main() {
 				}
 				line[c] = ru
 			}
-			fmt.Printf("%2d|%s|\n", r, strings.TrimRight(string(line[:min(cols, 76)]), " "))
+			// "NN|" + 75 characters + "|" = 79 columns, the 3270 width
+			fmt.Printf("%2d|%s|\n", r, strings.TrimRight(string(line[:min(cols, 75)]), " "))
 		}
 	}
 	if *pngOut != "" {
@@ -279,6 +306,7 @@ func patchROM(b *board.Board, spec string) {
 // reverse (attribute bits 0+5), underline (bit 2) and the cursor.
 func writePNG(b *board.Board, path string) error {
 	rows, cols, ch, cells := b.Video.Screen()
+	b.Video.Normalize(cells, cols, nil) // 3486 cells to the 3477 format
 	cw := b.Video.CellWidth(cols)
 	font := b.Video.Font()
 	crow, ccol, con := b.Video.Cursor()

@@ -6,12 +6,12 @@
 # usage: ./release.bash [-n] [-y] [-t TITLE] [-F NOTES-FILE]
 #   -n             dry run: check and list what would be uploaded, publish nothing
 #   -y             do not ask for confirmation
-#   -t TITLE       release title (default: "IBM 3477 <version>")
+#   -t TITLE       release title (default: "IBM3477_3486 <version>")
 #   -F NOTES-FILE  release notes from a file (default: GitHub's generated
 #                  notes, the commits since the last release)
 #
 # Files are uploaded as they are, except app bundles (folders such as
-# bin/IBM3477.app): they are packed with ditto into
+# bin/IBM3477_3486.app): they are packed with ditto into
 # <name>-<version>-macos-universal.zip first, which keeps the bundle's
 # code signature and is what Finder unpacks with a double-click.
 #
@@ -34,7 +34,7 @@ die() { echo "error: $*" >&2; exit 1; }
 
 version=$(sed -n 's/^const Number = "\(.*\)"$/\1/p' internal/version/version.go)
 [ -n "$version" ] || die "no version in internal/version/version.go"
-title=${title:-IBM 3477 $version}
+title=${title:-IBM3477_3486 $version}
 [ -z "$notes" ] || [ -f "$notes" ] || die "notes file $notes not found"
 
 # --- checks: everything that would make a wrong release ------------------------
@@ -48,6 +48,16 @@ for f in bin/*; do
   case $f in *-[0-9]*.[0-9]*.[0-9]*-*)
     case $f in *-"$version"-*) ;; *) die "$f is not version $version; run ./build.bash" ;; esac ;;
   esac
+done
+# the products of build.bash, by their names since the rename to
+# IBM3477_3486; a file with an old name is left over from an older build
+for f in "bin/webibm3477_3486-$version-macos-universal" \
+    "bin/appwebibm3477_3486-$version-macos-universal" bin/IBM3477_3486.app; do
+  [ -e "$f" ] || die "$f missing; run ./build.bash"
+done
+for f in bin/webibm3477-* bin/appwebibm3477-* bin/webibm3477 bin/appwebibm3477 \
+    bin/IBM3477.app bin/ibm3477-linux-*; do
+  if [ -e "$f" ]; then die "$f has the old product name; run ./build.bash"; fi
 done
 # the release points at a commit: it must be committed and pushed
 [ -z "$(git status --porcelain --untracked-files=no)" ] ||

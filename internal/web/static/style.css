@@ -19,6 +19,27 @@ body {
 }
 #toolbar button { cursor: pointer; }
 #toolbar button:hover { background: #444; }
+/* The terminal picker ("Terminal: [IBM 3477 ⇕] [Power on]") stays one
+   piece when the toolbar wraps; gap: inherit keeps the toolbar's
+   spacing inside it. */
+#terminal-picker { display: inline-flex; align-items: center; gap: inherit; white-space: nowrap; }
+/* the Monitor select inside it (shown only for a model with a choice) */
+#monitor-item { display: inline-flex; align-items: center; gap: inherit; }
+/* Toolbar selects look like ibm3483's picker as WebKit on macOS draws it
+   (a dark, rounded box with a double chevron at the right and a blue
+   focus ring), but drawn by CSS so Chrome, Firefox and WebKitGTK show
+   the same. The chevron is an inline SVG sized in em, so it scales with
+   the toolbar text (10px in a browser, 13px in the native apps). */
+#toolbar select {
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  border-radius: 5px; padding-right: 1.9em;
+  background: #333 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 10'%3E%3Cpath d='M1 4l2.5-2.5L6 4M1 6l2.5 2.5L6 6' fill='none' stroke='%23ccc' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 0.6em center / 0.7em 1em;
+}
+#toolbar select:hover { border-color: #777; }
+#toolbar select:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.45); }
+/* a select with one choice (the 3486's screen size) is locked */
+#toolbar select:disabled { cursor: default; color: #999; border-color: #444; }
+#toolbar select option:disabled { color: #777; }
 /* Settings shows a gear icon in the usual button frame; line-height 0
    keeps the frame tight around the icon */
 #toolbar #btn-settings { padding: 1px 5px; line-height: 0; }
@@ -65,25 +86,27 @@ body {
 #version-label {
   margin-left: auto; color: #666; font: 9px monospace;
 }
-/* In the native apps (macos/IBM3477 and linux/ibm3477-gtk, which add
+/* In the native apps (macos/IBM3477 and linux/ibm3477_3486-gtk, which add
    class native-app to <html>) there is no browser chrome, so the toolbar
    is back at the page's full 13px, with padding and gaps scaled by the
    same 1.3. */
 html.native-app #toolbar { font-size: 13px; gap: 8px; padding: 5px 12px; }
 html.native-app #toolbar input, html.native-app #toolbar select,
 html.native-app #toolbar button { padding: 3px 8px; }
+html.native-app #toolbar select { padding-right: 1.9em; } /* room for the chevron */
 html.native-app #toolbar #btn-power { padding: 3px 12px; }
 html.native-app #toolbar #btn-connect { padding: 4px 12px; }
 html.native-app #toolbar #btn-settings { padding: 1px 6px; }
 html.native-app #toolbar #btn-settings svg { width: 23px; height: 23px; }
 html.native-app .sep { height: 20px; margin: 0 4px; }
 html.native-app #version-label { font-size: 9px; }
-/* The Linux app (linux/ibm3477-gtk, class gtk-app): WebKitGTK draws a
+/* The Linux app (linux/ibm3477_3486-gtk, class gtk-app): WebKitGTK draws a
    <select> with the GTK theme's light background but this page's light
    text, so it is unreadable. There, selects are drawn by CSS alone: our
    colours, and a small light arrow (inline SVG) at the right. The id
-   selectors are listed so this wins over the #toolbar/#…-modal rules. */
-html.gtk-app select, html.gtk-app #toolbar select,
+   selectors are listed so this wins over the #…-modal rules (toolbar
+   selects already draw their own chevron, see #toolbar select). */
+html.gtk-app select,
 html.gtk-app #keymap-modal .settings-row select, html.gtk-app #print-modal select {
   -webkit-appearance: none; appearance: none; padding-right: 20px;
   background: #333 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 0h8L4 5z' fill='%23ccc'/%3E%3C/svg%3E") no-repeat right 7px center;
@@ -201,12 +224,13 @@ html.gtk-app #keymap-modal .settings-row select, html.gtk-app #print-modal selec
   font-size: 10px;
 }
 
-/* Clickable SETUP in the status bar: presses the terminal's Setup key. */
-#setup-link {
+/* Clickable SETUP and CALC in the status bar: they press the terminal's
+   Setup key and Alt+F1 (the 3486/3487 calculator). */
+#setup-link, #calc-link {
   color: #4ec9b0; font-weight: bold; text-decoration: none;
   margin-right: 16px; cursor: pointer;
 }
-#setup-link:hover { text-decoration: underline; }
+#setup-link:hover, #calc-link:hover { text-decoration: underline; }
 #statusbar #status-text { flex: 1; }
 
 #status-traffic { margin-right: 24px; color: #aaa; }

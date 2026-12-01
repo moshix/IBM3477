@@ -6,10 +6,15 @@
 *.bin
 *.rom
 *.listing
+# named explicitly as well: the complete IBM 3486 dump and its listing
+IBM3486.bin
+IBM3486.listing
 
 # --- Go build output ------------------------------------------------------
 /webtwinax
 /webtwinax.exe
+/webibm3477_3486
+/appwebibm3477_3486
 /bin/
 *.test
 *.out

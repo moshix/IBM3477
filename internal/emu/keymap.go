@@ -49,13 +49,31 @@ var set3 = map[string]uint8{
 	"Numpad3": 0x7A, "Numpad0": 0x70, "NumpadDecimal": 0x71,
 }
 
+// Set-3 codes of the 122-key keyboard's left Alt and F1 keys, which the
+// Calc function presses together.
+const (
+	altLeft = 0x19
+	keyF1   = 0x07
+)
+
 // ScanCodes returns the set-3 bytes for a key event, or nil for keys the
 // emulated keyboard does not have (or 5250 functions not on the layout:
-// Hex, FieldMark, Rule, Jump, Setup, Record, Play, CrSel). A function
+// Hex, FieldMark, Rule, Jump, Record, Play, CrSel). A function
 // that is Shift + key (PF13-PF24, BackTab, ...) is sent as Shift make,
 // key make on press and key break, Shift break on release.
+//
+// "fn:Calc" is Alt + F1, which opens (and closes) the 3486/3487's
+// built-in calculator: Alt make, F1 make on press; F1 break, Alt break
+// on release. Alt is not in set3 (see there), so this is the only way
+// the browser presses it. The 3477 firmware ignores Alt + F1.
 func ScanCodes(code string, down bool) []uint8 {
 	if name, isFn := strings.CutPrefix(code, "fn:"); isFn {
+		if name == "Calc" {
+			if down {
+				return []uint8{altLeft, keyF1}
+			}
+			return []uint8{0xF0, keyF1, 0xF0, altLeft}
+		}
 		f, ok := kbdlayout.Lookup(name)
 		if !ok {
 			return nil

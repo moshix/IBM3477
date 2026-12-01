@@ -125,7 +125,7 @@ func (g *appGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := r.Cookie(g.cookieName)
 	if err != nil || !secretEqual(c.Value, g.cookieValue) {
-		http.Error(w, "Forbidden - open the URL printed by appwebibm3477", http.StatusForbidden)
+		http.Error(w, "Forbidden - open the URL printed by appwebibm3477_3486", http.StatusForbidden)
 		return
 	}
 	g.next.ServeHTTP(w, r)

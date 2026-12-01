@@ -1,24 +1,26 @@
 #!/bin/bash
-# Build "IBM3477.app", the native macOS terminal: a Cocoa window
-# (macos/IBM3477/main.swift, WKWebView) around the Go emulator, which runs
-# hidden inside the bundle as "appwebibm3477 -embedded". No browser tab.
+# Build "IBM3477_3486.app", the native macOS terminal: a Cocoa window
+# (macos/IBM3477_3486/main.swift, WKWebView) around the Go emulator, which
+# runs hidden inside the bundle as "appwebibm3477_3486 -embedded". No
+# browser tab.
 #
 # usage: tools/make-macos-app.bash [image] [dest-dir] [server]
 #   image     picture for the icon (default: IBM_3477.jpg in the repo root)
-#   dest-dir  where to put "IBM3477.app" (default: bin/ in the repo)
-#   server    appwebibm3477 binary to bundle (default: bin/appwebibm3477
-#             from ./build.bash, else /usr/local/bin/appwebibm3477)
+#   dest-dir  where to put "IBM3477_3486.app" (default: bin/ in the repo)
+#   server    appwebibm3477_3486 binary to bundle (default:
+#             bin/appwebibm3477_3486 from ./build.bash, else
+#             /usr/local/bin/appwebibm3477_3486)
 # Needs the Xcode command line tools (swiftc, lipo, iconutil).
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 img=${1:-$repo/IBM_3477.jpg}
 dest=${2:-$repo/bin}
-app="$dest/IBM3477.app"
+app="$dest/IBM3477_3486.app"
 server=${3:-}
 if [ -z "$server" ]; then
-  server=$repo/bin/appwebibm3477
-  [ -x "$server" ] || server=/usr/local/bin/appwebibm3477
+  server=$repo/bin/appwebibm3477_3486
+  [ -x "$server" ] || server=/usr/local/bin/appwebibm3477_3486
 fi
 [ -x "$server" ] || { echo "error: $server not found; run ./build.bash" >&2; exit 1; }
 version=$(sed -n 's/^const Number = "\(.*\)"$/\1/p' "$repo/internal/version/version.go")
@@ -31,9 +33,9 @@ trap 'rm -rf "$work"' EXIT
 # macOS 12 is the oldest with every WKDownload API main.swift uses.
 for arch in arm64 x86_64; do
   swiftc -swift-version 5 -O -target "$arch-apple-macos12" \
-    "$repo/macos/IBM3477/main.swift" -o "$work/IBM3477-$arch"
+    "$repo/macos/IBM3477_3486/main.swift" -o "$work/IBM3477_3486-$arch"
 done
-lipo -create -output "$work/IBM3477" "$work/IBM3477-arm64" "$work/IBM3477-x86_64"
+lipo -create -output "$work/IBM3477_3486" "$work/IBM3477_3486-arm64" "$work/IBM3477_3486-x86_64"
 
 # --- icon -----------------------------------------------------------------
 # macOS icons must be square. Crop the picture to a centred square of its
@@ -60,18 +62,22 @@ cp "$work/app.icns" "$app/Contents/Resources/app.icns"
 
 # The app and the Go server it starts sit side by side in Contents/MacOS,
 # so the bundle is self-contained and can be copied to another Mac.
-cp "$work/IBM3477" "$app/Contents/MacOS/IBM3477"
-cp "$server" "$app/Contents/MacOS/appwebibm3477"
+cp "$work/IBM3477_3486" "$app/Contents/MacOS/IBM3477_3486"
+cp "$server" "$app/Contents/MacOS/appwebibm3477_3486"
 
+# CFBundleIdentifier stays local.ibm3477.app, the identifier of the earlier
+# IBM3477.app: macOS keeps the WKWebView data (the page's settings in
+# localStorage) and the saved window position per bundle identifier, so
+# users of the old app keep them after the rename.
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key>            <string>IBM 3477</string>
-  <key>CFBundleDisplayName</key>     <string>IBM 3477</string>
+  <key>CFBundleName</key>            <string>IBM 3477/3486</string>
+  <key>CFBundleDisplayName</key>     <string>IBM 3477/3486</string>
   <key>CFBundleIdentifier</key>      <string>local.ibm3477.app</string>
-  <key>CFBundleExecutable</key>      <string>IBM3477</string>
+  <key>CFBundleExecutable</key>      <string>IBM3477_3486</string>
   <key>CFBundleIconFile</key>        <string>app.icns</string>
   <key>CFBundlePackageType</key>     <string>APPL</string>
   <key>CFBundleShortVersionString</key> <string>$version</string>

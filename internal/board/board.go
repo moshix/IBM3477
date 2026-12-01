@@ -38,9 +38,72 @@ type Model struct {
 	// configuration).
 	NVRAM        Range
 	DefaultNVRAM []uint8
+	// Setup locates the terminal-mode choice and the station addresses
+	// in the setup memory (for the emulator's printer station).
+	Setup SetupLayout
+	// DefaultEEPROM is the monitor's own adjustment EEPROM (I2C device
+	// A0, i2c.go) as it comes from the factory (nil = erased). It lives
+	// in the monitor, not on the logic board; EEPROMFile names the file
+	// the emulator keeps it in, next to nvram.bin ("" = not kept).
+	DefaultEEPROM []uint8
+	EEPROMFile    string
+	// EEPROMValid is the firmware's own acceptance test of a saved
+	// EEPROM image (nil = any image of the right size).
+	EEPROMValid func(p []uint8) bool
+	// NVVolatile are parts of the NVRAM range the firmware rewrites at
+	// every power-on (power-on counter, POST state): a change there alone
+	// is not worth saving.
+	NVVolatile []Range
+	// Bits20145 are read-only bits of the video gate array register
+	// 0x20145 (the 3486 ROM's second serial port, see video.go). Bit 7
+	// set selects the 3477-compatible board: keyboard on vector 0x0E,
+	// two twinax channels.
+	Bits20145 uint8
+	// AuxPort: the board has the second keyboard-style port at 0x20144-
+	// 0x20146 (3486).
+	AuxPort bool
+	// VideoTest is the POST video test whose signal analyser video.go
+	// emulates. FrameHz and VsyncCycles set the display timing the POST
+	// video tests measure (0 = 60 Hz and cpuHz/4000, the 3477 values).
+	VideoTest   VideoTest
+	FrameHz     int
+	VsyncCycles int
+	// TimerAfterVsync raises the 60 Hz frame timer (vector 06h) when
+	// vertical sync ends instead of when it begins. The 3486's sync pulse
+	// is short (VsyncCycles), and its run time waits for the rising edge
+	// of 0x2012F bit 3 with interrupts enabled (D000:9D35-9D4D) while the
+	// timer handler (E000:0096) runs for longer than the pulse: a timer
+	// raised at the start of sync made that wait miss every pulse.
+	TimerAfterVsync bool
+	// MonitorID is ORed into 0x2012F bits 0-1 (the I2C lines, i2c.go):
+	// the 3486 ROM reads bit 1 as a monitor ID at POST (F000:09EC,
+	// 0A25) to tell display type 1 from 2 and 3 (3487 HG) from 4 (HA).
+	// Only display type 6 uses the I2C bus.
+	MonitorID uint8
+	// Volume7: the speaker volume is 0x20010 bits 0-6, up to 0x48
+	// (3486, sound.go); otherwise bits 0-4.
+	Volume7 bool
+	// SyncPolarity: 0x20128 bit 3 inverts the vertical sync bit
+	// 0x2012F bit 3 (video.go regSyncCtl).
+	SyncPolarity bool
+	// CellWidth80/CellWidth132 are the character cell widths in dots
+	// (0 = the 3477's 15 and 9, video.go). CellFormat says how video RAM
+	// cells encode attributes (cells.go); Color: the display is colour.
+	CellWidth80, CellWidth132 int
+	CellFormat                CellFormat
+	Color                     bool
 	// Verify checks the assembled ROM space (indexed by physical address)
 	// with the firmware's own checksum rule.
 	Verify func(mem *[1 << 20]uint8) error
+}
+
+// SetupLayout gives the addresses of three Setup choices: Display
+// Address 1 and Printer Address (value, then a check byte: pair sum EA,
+// value&7F <= 6) and Terminal Mode (1 One-Display, 2 Two-Display, 3
+// Display-Printer; the 3486 adds 4 Two-Display-Printer, which needs the
+// three-channel board).
+type SetupLayout struct {
+	DisplayAddr, PrinterAddr, Mode uint32
 }
 
 // page kinds, at 4 KB granularity
@@ -123,6 +186,9 @@ func New(m *Model, roms fs.FS) (*Board, error) {
 	}
 	b.IO = newIOGA(b)
 	b.I2C = newI2C()
+	if m.DefaultEEPROM != nil {
+		b.I2C.LoadEEPROM(m.DefaultEEPROM)
+	}
 	b.Video = newVideo(b)
 	b.Twinax = newTwinax(b)
 	b.CPU = cpu.New(b)

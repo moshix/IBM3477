@@ -59,14 +59,9 @@ func (m *Machine) collectPrint() {
 	}
 }
 
-// Setup memory of the 3477 (NVRAM.md): terminal mode and the station
-// addresses, each with a check byte (pair sum 0xEA).
-const (
-	nvDisplayAddr  = 0x1A0 // display address 1, check byte at +1
-	nvPrinterAddr  = 0x1A4 // printer address, check byte at +1
-	nvTerminalMode = 0x1A6 // 1 One-Display, 2 Two-Display, 3 Display-Printer
-	modeDispPrint  = 3
-)
+// modeDispPrint is the Terminal Mode choice Display-Printer (both models,
+// board.SetupLayout).
+const modeDispPrint = 3
 
 // setupAddresses reads the terminal's display and printer station
 // addresses from its setup memory; ok is false unless the terminal is in
@@ -77,9 +72,13 @@ func (m *Machine) setupAddresses() (display, prn uint8, ok bool) {
 		v := mem[a] & 0x7F
 		return v, mem[a]+mem[a+1] == 0xEA && v <= 6
 	}
-	d, okD := valid(nvDisplayAddr)
-	p, okP := valid(nvPrinterAddr)
-	return d, p, mem[nvTerminalMode] == modeDispPrint && okD && okP && d != p
+	l := m.b.Model.Setup
+	if l.Mode == 0 {
+		return 0, 0, false
+	}
+	d, okD := valid(l.DisplayAddr)
+	p, okP := valid(l.PrinterAddr)
+	return d, p, mem[l.Mode] == modeDispPrint && okD && okP && d != p
 }
 
 // attach builds the workstation controller for a host session (nil

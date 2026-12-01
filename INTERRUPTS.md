@@ -6,10 +6,9 @@ ROMs and from running them in the emulator (`cmd/probe`). Confidence:
 evidence from the code; **guess** = plausible, not yet verified.
 
 Addresses are `segment:offset` in the ROM unless written as a physical
-address (`0x20007`). For the 3486, addresses use the corrected segment
-map: the dump holds segments A000, B000, E000 and F000 (see README). An
-earlier analysis labelled A000/B000 as 8000/9000; those addresses are
-converted here.
+address (`0x20007`). For the 3486, addresses refer to the complete dump
+`IBM3486.bin` (segments 8000–F000); the section "3486 (complete dump)"
+below supersedes the older static notes on the partial dump.
 
 ## CPU side
 
@@ -94,7 +93,7 @@ emulator's INTA logic follows it (`IOGA.Ack`).
 | Source | Vector | Evidence | Conf. |
 |---|---|---|---|
 | Keyboard (3477 POST) | **`0Eh`** | POST installs handler `F000:08F1` at `0000:0038` (`F000:0C13`–`0C1C`, `F000:0D3B`–`0D44`) and restores `F000:0B63` afterwards | confirmed |
-| Keyboard (3486) | `0Fh` on the newer board, `0Eh` on the older one | 3486 `F000:16A3` installs `F000:12DF` at `0Eh` or `0Fh` | likely |
+| Keyboard (3486) | `0Eh` when `0x20145` bit 7 is set (3477-compatible board, emulated), `0Fh` when clear | 3486 `F000:1692`–`16BD` installs `F000:12DF` | confirmed |
 | Display (3486) | unknown | 3486 `E000:0000` signals "operation done" with `0x20136 = FF`; `E000:0094` acknowledges with `0x20003 = 80` | likely |
 
 ### 3477 vector templates (confirmed layout)
@@ -195,3 +194,30 @@ The keyboard's reply arrives later as a normal receive.
    three templates map to vectors.
 5. **3486 vector assignments:** how the newer board's numbering differs
    (keyboard `0Fh` versus `0Eh`).
+
+## 3486 (complete dump), confirmed in the emulator
+
+The 3486/3487 firmware runs on the 3477's interrupt scheme when
+`0x20145` bit 7 reads 1 (the board revision the emulator models; see
+MEMORY.md). Vectors installed by the run time:
+
+| Vector | Handler | Source |
+|---|---|---|
+| `06h` | `E000:0096` | frame timer, `0x20003` bit 7. The handler saves and clears the mask `0x20004` and `0x2000F`, runs the timer work with interrupts on, issues `INT 0Eh`/`INT 0Fh` (keyboard) and `INT 0Dh`/`0Eh` (second port) depending on `SS:[0x91]` bit 6, then restores the mask |
+| `07h` | `E000:0852` | twinax channel 0 bit 0 |
+| `09h` | `E000:1786` | twinax channel 0 bits 1–6 |
+| `0Ch` | `E000:0002` | video range engine done (acknowledge `0x20136 = FF`) |
+| `0Dh` | `E000:CDA6` | second (mouse) port `0x20144`, enable `0x20007` bit 1 |
+| `0Eh` | `E000:9F82` | keyboard `0x20012`, enable `0x20007` bit 0 |
+
+POST installs `F000:12DF` (keyboard: sets `0x545` bit 7) and `F000:12F6`
+(second port: sets `0x545` bit 6) for its waits.
+
+**Timer phase.** The 3486 waits for the rising edge of the vertical sync
+bit with interrupts enabled (`D000:9D35`–`9D4D`, or the negative-sync
+variant at `D000:9D04` chosen by `0x546` bit 3), and its sync pulse is
+short (POST test 6 wants 3–9 polling loops). With the 3477's model, a
+frame timer raised at the start of sync, the timer handler outlasted
+the pulse and the wait never ended. The emulator therefore raises the
+3486's frame timer when vertical sync ends (`Model.TimerAfterVsync`).
+

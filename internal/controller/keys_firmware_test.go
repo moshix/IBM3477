@@ -34,15 +34,21 @@ type firmwareRig struct {
 }
 
 func newFirmwareRig(t *testing.T) *firmwareRig {
+	return newFirmwareRigFor(t, &board.Model3477)
+}
+
+// newFirmwareRigFor boots model m's firmware (ROMs from the project root)
+// with a controller attached.
+func newFirmwareRigFor(t *testing.T, m *board.Model) *firmwareRig {
 	t.Helper()
 	const romDir = "../.."
-	if _, err := os.Stat(romDir + "/ibm3477_part1.bin"); err != nil {
-		t.Skip("3477 ROM not present")
+	if _, err := os.Stat(romDir + "/" + m.ROMs[0].Name); err != nil {
+		t.Skip(m.Name + " ROM not present")
 	}
 	if testing.Short() {
 		t.Skip("boots the firmware")
 	}
-	b, err := board.New(&board.Model3477, os.DirFS(romDir))
+	b, err := board.New(m, os.DirFS(romDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +93,9 @@ func (r *firmwareRig) tap(code uint8, shift bool) {
 // TestFirmwareKeyTranslation: every key in kbdlayout.ToTwinax reaches the
 // controller as exactly that sequence, once (no repeats, no second copy
 // on release).
-func TestFirmwareKeyTranslation(t *testing.T) {
-	r := newFirmwareRig(t)
+func TestFirmwareKeyTranslation(t *testing.T) { checkKeyTranslation(t, newFirmwareRig(t)) }
+
+func checkKeyTranslation(t *testing.T, r *firmwareRig) {
 	for code, want := range kbdlayout.ToTwinax {
 		// a key that made the terminal send Shift make (F13, ErInp) is
 		// followed by Shift break before the next key: let that go first
@@ -109,8 +116,9 @@ func TestFirmwareKeyTranslation(t *testing.T) {
 
 // TestFirmwareKeysReachHost: every 5250 function and character typed on
 // the emulated keyboard arrives at the host as that function/character.
-func TestFirmwareKeysReachHost(t *testing.T) {
-	r := newFirmwareRig(t)
+func TestFirmwareKeysReachHost(t *testing.T) { checkKeysReachHost(t, newFirmwareRig(t)) }
+
+func checkKeysReachHost(t *testing.T, r *firmwareRig) {
 	for _, f := range kbdlayout.Functions {
 		if f.Name == "Setup" {
 			continue // opens the terminal's own Setup

@@ -1,9 +1,10 @@
-// Command webibm3477 is the multi-user server: it serves emulated IBM
-// InfoWindow twinax terminals (3477, and the 3486 once a complete ROM
-// dump exists) to any browser that can reach it. Each browser tab gets
-// its own emulated terminal running the original firmware.
+// Command webibm3477_3486 is the multi-user server: it serves emulated IBM
+// InfoWindow twinax terminals (IBM 3477 and IBM 3486) to any browser that
+// can reach it. Each browser tab gets its own emulated terminal running
+// the original firmware, and picks its model in the page (-model is only
+// the default; a model whose ROMs are missing is not offered).
 //
-// Usage: webibm3477 [-listen :8050] [-model 3477] [-romdir DIR]
+// Usage: webibm3477_3486 [-listen :8050] [-model 3477] [-romdir DIR]
 //
 //	[-host pub400.com] [-port 23] [-lock]
 //
@@ -18,7 +19,6 @@ import (
 	"log"
 	"net/http"
 
-	"ibm3486/internal/board"
 	release "ibm3486/internal/version"
 	"ibm3486/internal/web"
 )
@@ -28,7 +28,7 @@ var version = release.Number
 
 func main() {
 	listen := flag.String("listen", ":8050", "HTTP listen address")
-	model := flag.String("model", "3477", "default terminal model (3477 or 3486)")
+	model := flag.String("model", "3477", "default terminal model, 3477 or 3486 (each tab can switch models)")
 	romDir := flag.String("romdir", "", "directory holding the ROM files "+
 		"(default: the ROMs built into this program)")
 	host := flag.String("host", "pub400.com", "default TN5250 host shown in the page")
@@ -39,7 +39,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("webibm3477", version)
+		fmt.Println("webibm3477_3486", version)
 		return
 	}
 	if *lock {
@@ -52,10 +52,16 @@ func main() {
 			log.Fatalf("-port %d is not a valid TCP port", *port)
 		}
 	}
-	_, where, err := board.ROMSource(*romDir, *model)
+	// The model can be switched per tab in the page; -model is only the
+	// default. Without -model a binary that has only one model's ROMs
+	// starts with that model.
+	modelGiven := false
+	flag.Visit(func(f *flag.Flag) { modelGiven = modelGiven || f.Name == "model" })
+	defModel, where, err := web.StartupModel(*romDir, *model, modelGiven)
 	if err != nil {
 		log.Fatal(err)
 	}
+	*model = defModel
 	srv := web.New(web.Config{
 		Model: *model, RomDir: *romDir, Host: *host, Port: *port, Version: version, HostTLS: *hostTLS,
 		Lock: *lock,
@@ -63,7 +69,7 @@ func main() {
 		// visitors of a locked public server
 		LocalPrinters: !*lock,
 	})
-	log.Printf("webibm3477 %s on %s (model %s, ROMs: %s)",
+	log.Printf("webibm3477_3486 %s on %s (model %s, ROMs: %s)",
 		version, *listen, *model, where)
 	if *lock {
 		log.Printf("locked to TN5250 host %s:%d", *host, *port)

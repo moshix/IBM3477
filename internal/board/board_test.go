@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"ibm3486/internal/roms"
 	"ibm3486/internal/tn5250"
@@ -28,11 +29,23 @@ func TestModel3477ROMVerifies(t *testing.T) {
 	}
 }
 
+// TestModel3486PartialDumpRefused: a 3486 image that fails the
+// firmware's word sum 0x619A (here IBM3486.bin with one byte changed) is
+// refused with ErrPartial3486; the complete dump is accepted.
 func TestModel3486PartialDumpRefused(t *testing.T) {
-	needROM(t, "3486.bin")
-	_, err := New(&Model3486, os.DirFS(romDir))
+	needROM(t, "IBM3486.bin")
+	good, err := os.ReadFile(romDir + "/IBM3486.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(&Model3486, os.DirFS(romDir)); err != nil {
+		t.Fatalf("IBM3486.bin refused: %v", err)
+	}
+	bad := append([]byte(nil), good...)
+	bad[0x1234]++
+	_, err = New(&Model3486, fstest.MapFS{"IBM3486.bin": {Data: bad}})
 	if !errors.Is(err, ErrPartial3486) {
-		t.Fatalf("partial 3486 dump: got %v, want ErrPartial3486", err)
+		t.Fatalf("corrupted 3486 dump: got %v, want ErrPartial3486", err)
 	}
 }
 

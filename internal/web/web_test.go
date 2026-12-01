@@ -44,18 +44,21 @@ func TestSameOrigin(t *testing.T) {
 
 func TestTerminalTypePerModel(t *testing.T) {
 	cases := []struct {
-		model, size, want string
-		ok                bool
+		model, monitor, size, want string
+		ok                         bool
 	}{
-		{"3477", "24x80", "IBM-3179-2", true},
-		{"3477", "27x132", "IBM-3477-FC", true},
-		{"3486", "24x80", "IBM-3179-2", true},
-		{"3486", "27x132", "", false}, // 3486 is locked to 24x80
+		{"3477", "", "24x80", "IBM-3179-2", true},
+		{"3477", "", "27x132", "IBM-3477-FC", true},
+		{"3486", "color", "24x80", "IBM-3179-2", true},
+		{"3486", "color", "27x132", "IBM-3477-FC", true}, // 3487 HC
+		{"3486", "mono", "27x132", "IBM-3477-FC", true},  // 3487 HG
+		{"3486", "3486", "24x80", "IBM-3179-2", true},
+		{"3486", "3486", "27x132", "", false}, // the 3486 BA is 24x80 only
 	}
 	for _, c := range cases {
-		got, err := terminalType(c.model, c.size)
+		got, err := terminalType(c.model, c.monitor, c.size)
 		if (err == nil) != c.ok || got != c.want {
-			t.Errorf("%s %s: got %q, %v", c.model, c.size, got, err)
+			t.Errorf("%s %s %s: got %q, %v", c.model, c.monitor, c.size, got, err)
 		}
 	}
 }
@@ -500,7 +503,8 @@ func TestRecordedClicksServed(t *testing.T) {
 		}
 	}
 	html, _ := staticFiles.ReadFile("static/index.html")
-	if !strings.Contains(string(html), `<option value="realistic">Realistic (recorded IBM 3477)</option>`) {
+	// the label's wording may change; the option must stay
+	if !strings.Contains(string(html), `<option value="realistic">Realistic (recorded`) {
 		t.Error("Settings lack the realistic key click")
 	}
 }
@@ -624,7 +628,7 @@ func TestZoom(t *testing.T) {
 // TestSettingsApplyAtOnce: text colour, sound and keyboard click mute take
 // effect as soon as they are changed in Settings, before Close is pressed.
 // While powered off the "Powered off" hint is redrawn in a dim version of
-// the new colour (DEC amber 0xd0,0x8a,0x00 * 0.55).
+// the new colour (DEC amber 0xad,0x72,0x00 * 0.55).
 func TestSettingsApplyAtOnce(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
@@ -633,13 +637,88 @@ func TestSettingsApplyAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	want := `LIVE {"fill":"rgb(114,76,0)","color":"amber","sound":"off","muteClick":true}`
+	want := `LIVE {"fill":"rgb(95,63,0)","color":"amber","sound":"off","muteClick":true}`
 	if !strings.Contains(string(out), want) {
 		t.Errorf("output lacks %s:\n%s", want, out)
 	}
 	js, _ := staticFiles.ReadFile("static/terminal.js")
 	if strings.Contains(string(js), "'#1a6b2a'") {
 		t.Error("the powered-off hint still has a fixed green colour")
+	}
+}
+
+// TestCmdQuitLeftToApp: in the native macOS app (class native-app) the
+// page does not cancel an unmapped Cmd key, so WKWebView passes Cmd+Q
+// (Quit) and Cmd+W (Close) on to the app's menu. In a plain browser it
+// cancels them, so Cmd+R cannot reload the page and drop the session.
+// Ordinary keys are taken by the terminal in both.
+func TestCmdQuitLeftToApp(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command("node", "testdata/domcheck.js", "static/terminal.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, want := range []string{
+		`KEYS browser {"cmdQ":true,"cmdW":true,"cmdR":true,"letterA":true}`,
+		`KEYS native {"cmdQ":false,"cmdW":false,"cmdR":false,"letterA":true}`,
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
+	}
+}
+
+// TestSteadyUnderlineCursor: a steady underline cursor (cursorBlink
+// false, the 3486/3487 Setup choice) is drawn in both blink phases; a
+// blinking one only in one.
+func TestSteadyUnderlineCursor(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command("node", "testdata/domcheck.js", "static/terminal.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := `CURSOR {"steady":[1,1],"blinking":[0,1]}`
+	if !strings.Contains(string(out), want) {
+		t.Errorf("output lacks %s:\n%s", want, out)
+	}
+}
+
+// TestCalcLink: CALC sits right after SETUP in the status bar, is shown
+// while a 3486/3487 is on (never for the 3477, nor while off), and a
+// click presses fn:Calc (Alt+F1) and releases it after a hold. fn:Calc
+// can also be bound to a PC key.
+func TestCalcLink(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command("node", "testdata/domcheck.js", "static/terminal.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, want := range []string{
+		`CALC 3486 {"setup":true,"calc":true}`,
+		`CALC 3477 {"setup":true,"calc":false}`,
+		`CALC off {"setup":false,"calc":false}`,
+		`CALC sent [{"type":"key","code":"fn:Calc","down":true},{"type":"key","code":"fn:Calc","down":false}]`,
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
+	}
+	html, _ := staticFiles.ReadFile("static/index.html")
+	setup := strings.Index(string(html), `id="setup-link"`)
+	calc := strings.Index(string(html), `id="calc-link"`)
+	status := strings.Index(string(html), `id="status-text"`)
+	if setup < 0 || calc < setup || status < calc {
+		t.Error("index.html: CALC must come right after SETUP, before the status text")
+	}
+	js, _ := staticFiles.ReadFile("static/terminal.js")
+	if !strings.Contains(string(js), "'Calc',\n];") {
+		t.Error("Calc is not in ALL_FUNCTIONS")
 	}
 }
 
@@ -658,7 +737,7 @@ func TestBlueColour(t *testing.T) {
 		t.Errorf("blue not restored: %s", out)
 	}
 	js, _ := staticFiles.ReadFile("static/terminal.js")
-	if !strings.Contains(string(js), "blue: { normal: [0x50, 0x8c, 0xff]") {
+	if !strings.Contains(string(js), "blue: { normal: [0x41, 0x74, 0xd5]") {
 		t.Error("PHOSPHORS lacks the 3279 blue")
 	}
 }
@@ -700,5 +779,39 @@ func TestPowerIconIsSVG(t *testing.T) {
 	}
 	if !strings.Contains(string(css), ".power-icon {") {
 		t.Error("style.css lacks the .power-icon rule")
+	}
+}
+
+// TestMonitorAndColour: picking the IBM 3486 shows the Monitor select
+// (3487 colour by default: the page names it an IBM 3487 and locks Text
+// colour to the terminal's colours); the power request carries the
+// monitor and the server's power reply sets the select. With color: true
+// a screen is drawn from the server's colors and palette (a reverse cell
+// in yellow, an underline in white), and cursorBlock draws a block cursor
+// in the cell's colour.
+func TestMonitorAndColour(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command("node", "testdata/domcheck.js", "static/terminal.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, want := range []string{
+		`MONITOR pick {"shown":"","monitor":"color","title":"IBM 3487 InfoWindow twinax terminal","colour":"colour","locked":true}`,
+		`MONITOR sent {"model":"3486","monitor":"color"}`,
+		`MONITOR reply {"shown":"","monitor":"mono","title":"IBM 3487 InfoWindow twinax terminal","colour":"amber","locked":false}`,
+		`MONITOR ba {"shown":"","monitor":"3486","title":"IBM 3486 InfoWindow twinax terminal","colour":"amber","locked":false}`,
+		`COLOUR [["rgb(255,255,0)",0,0,10,10],["rgb(255,255,255)",10,8,10,1],["rgb(33,167,70)",0,10,20,1],["rgb(255,255,255)",10,0,10,10]]`,
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %s:\n%s", want, out)
+		}
+	}
+	html, _ := staticFiles.ReadFile("static/index.html")
+	for _, want := range []string{`id="monitor-select"`, `id="color-option-colour"`} {
+		if !strings.Contains(string(html), want) {
+			t.Errorf("index.html lacks %s", want)
+		}
 	}
 }

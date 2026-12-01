@@ -35,6 +35,8 @@ def configure(model):
     """Select the segment layout of the 256K image for `model`."""
     global BLOCK_SEG
     BLOCK_SEG = {"3486": [0xA000, 0xB000, 0xE000, 0xF000],
+                 # complete 512K dump (IBM3486.bin): 80000-FFFFF in order
+                 "3486full": [0x8000 + i * 0x1000 for i in range(8)],
                  "3477": [0xC000, 0xD000, 0xE000, 0xF000]}[model]
 
 
@@ -44,7 +46,15 @@ def word_sum(block):
 
 
 def load_image(model, paths):
-    """Build the 256K image (four 64K segments in BLOCK_SEG order)."""
+    """Build the image (64K segments in BLOCK_SEG order)."""
+    if model == "3486full":
+        rom = open(paths[0], "rb").read()
+        if len(rom) != 8 * BLOCK:
+            sys.exit("3486full: expected the 512K dump")
+        # the firmware's own check (table F000:2B97): word sum 0x619A
+        if word_sum(rom) != 0x619A:
+            sys.exit(f"3486full: word sum {word_sum(rom):04X} != 619A")
+        return rom
     if model == "3486":
         rom = open(paths[0], "rb").read()
         if len(rom) != 8 * BLOCK:
@@ -320,7 +330,7 @@ def emit_data(lines, img, start, end):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--model", required=True, choices=["3486", "3477"])
+    ap.add_argument("--model", required=True, choices=["3486", "3486full", "3477"])
     ap.add_argument("--listing", required=True)
     ap.add_argument("--image-out", help="also write the 256K image here")
     ap.add_argument("--seeds", help="file of SSSS:OOOO addresses known to "
@@ -361,9 +371,8 @@ def main():
     lines = [
         f"; IBM {args.model} ROM -- 16-bit x86 real-mode disassembly",
         f"; source: {rom_path}",
-        f"; image : 256K, segments "
-        + " ".join(f"{sg:04X}" for sg in BLOCK_SEG)
-        + " (image 0x00000/10000/20000/30000)",
+        f"; image : {len(img) // 1024}K, segments "
+        + " ".join(f"{sg:04X}" for sg in BLOCK_SEG),
         "; reset : F000:FFF0",
         *(["; NOTE  : partial dump (A17 stuck high); 8000/9000/C000/D000",
            ";   are missing, far refs into them are not followed."]

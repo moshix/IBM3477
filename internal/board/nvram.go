@@ -23,8 +23,16 @@ import "fmt"
 // application saves SaveNVRAM() when it shuts down and passes it back to
 // LoadNVRAM() before the next power-on.
 
+// The 3486 equivalent is 0x280-0xD7F (Model3486, Default3486Setup):
+// its RAM test (table F000:2EBC) skips exactly that range, and POST test
+// 8 (F000:44F8) checks the configuration's sums.
+
 // NVRAMRange returns the model's non-volatile RAM range (empty if none).
 func (b *Board) NVRAMRange() Range { return b.Model.NVRAM }
+
+// NVRAMVolatile returns the parts of the NVRAM range that the firmware
+// rewrites at every power-on (Model.NVVolatile).
+func (b *Board) NVRAMVolatile() []Range { return b.Model.NVVolatile }
 
 // LoadNVRAM copies a saved image into the non-volatile RAM range. An
 // image of any other size than the range (a truncated or foreign file)

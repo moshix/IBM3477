@@ -1,9 +1,9 @@
-// Command appwebibm3477 is the desktop launcher: it runs the emulated
+// Command appwebibm3477_3486 is the desktop launcher: it runs the emulated
 // IBM InfoWindow terminal for this computer only (loopback), opens it in
 // the default browser, and quits a while after the last browser tab
 // closes. Adapted from appweb5250 (../web5250/cmd/appweb5250).
 //
-// Usage: appwebibm3477 [-listen 127.0.0.1:53477] [-model 3477]
+// Usage: appwebibm3477_3486 [-listen 127.0.0.1:53477] [-model 3477]
 //
 //	[-romdir DIR] [-host h] [-port p] [-idle-exit 30s] [-no-browser]
 //	[-foreground] [-embedded]
@@ -27,7 +27,6 @@ import (
 	"syscall"
 	"time"
 
-	"ibm3486/internal/board"
 	release "ibm3486/internal/version"
 	"ibm3486/internal/web"
 )
@@ -44,7 +43,7 @@ const startupTimeout = 5 * time.Minute
 
 func main() {
 	listenAddr := flag.String("listen", defaultListen, "loopback address to serve on")
-	model := flag.String("model", "3477", "terminal model (3477 or 3486)")
+	model := flag.String("model", "3477", "default terminal model, 3477 or 3486 (the page can switch models)")
 	romDir := flag.String("romdir", "", "directory holding the ROM files "+
 		"(default: the ROMs built into this program)")
 	host := flag.String("host", "pub400.com", "default TN5250 host")
@@ -59,8 +58,10 @@ func main() {
 	embedded := flag.Bool("embedded", false,
 		"run as the server of the macOS app: print the URL, quit when stdin closes")
 	flag.Parse()
+	// every log line fits in 79 columns (fit.go)
+	log.SetOutput(&lineFitter{w: os.Stderr})
 	if *showVersion {
-		fmt.Println("appwebibm3477", version)
+		fmt.Println("appwebibm3477_3486", version)
 		return
 	}
 	// With -idle-exit 0 nothing would ever stop a background server, so
@@ -75,10 +76,16 @@ func main() {
 	if err := validateListen(*listenAddr); err != nil {
 		log.Fatal(err)
 	}
-	_, where, err := board.ROMSource(*romDir, *model)
+	// The model can be switched per tab in the page; -model is only the
+	// default. Without -model a binary that has only one model's ROMs
+	// starts with that model.
+	modelGiven := false
+	flag.Visit(func(f *flag.Flag) { modelGiven = modelGiven || f.Name == "model" })
+	defModel, where, err := web.StartupModel(*romDir, *model, modelGiven)
 	if err != nil {
 		log.Fatal(err)
 	}
+	*model = defModel
 
 	explicit := false
 	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "listen" })
@@ -129,7 +136,9 @@ func main() {
 			log.Fatal(err)
 		}
 	}()
-	log.Printf("appwebibm3477 %s serving IBM %s on %s (ROMs: %s)", version, *model, addr, where)
+	// two lines, so each fits in 79 columns with the log's time stamp
+	log.Printf("appwebibm3477_3486 %s serving on %s", version, addr)
+	log.Printf("default model IBM %s, ROMs: %s", *model, shortenHome(where))
 	mon.start(startupTimeout)
 	if *embedded {
 		announceURL(os.Stdout, url)

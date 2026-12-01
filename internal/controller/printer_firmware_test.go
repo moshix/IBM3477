@@ -36,18 +36,23 @@ type printerRig struct {
 }
 
 func newPrinterRig(t *testing.T, localCopy bool) *printerRig {
+	return newPrinterRigFor(t, &board.Model3477, displayPrinterSetup(), localCopy)
+}
+
+// newPrinterRigFor is newPrinterRig for model m with setup image nv.
+func newPrinterRigFor(t *testing.T, m *board.Model, nv []uint8, localCopy bool) *printerRig {
 	t.Helper()
-	if _, err := os.Stat("../../ibm3477_part1.bin"); err != nil {
-		t.Skip("3477 ROM not present")
+	if _, err := os.Stat("../../" + m.ROMs[0].Name); err != nil {
+		t.Skip(m.Name + " ROM not present")
 	}
 	if testing.Short() {
 		t.Skip("boots the firmware")
 	}
-	b, err := board.New(&board.Model3477, os.DirFS("../.."))
+	b, err := board.New(m, os.DirFS("../.."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := b.LoadNVRAM(displayPrinterSetup()); err != nil {
+	if err := b.LoadNVRAM(nv); err != nil {
 		t.Fatal(err)
 	}
 	b.Run(600_000_000)
@@ -85,8 +90,10 @@ func (r *printerRig) put(row, col int, text string) {
 // the controller send the screen to the terminal's printer station; the
 // 3477 formats it and prints it on its port. A password field does not
 // print.
-func TestFirmwarePrintKeyLocalCopy(t *testing.T) {
-	r := newPrinterRig(t, true)
+func TestFirmwarePrintKeyLocalCopy(t *testing.T) { checkPrintKeyLocalCopy(t, newPrinterRig(t, true)) }
+
+func checkPrintKeyLocalCopy(t *testing.T, r *printerRig) {
+	t.Helper()
 	r.put(0, 2, "MAIN MENU")
 	r.put(5, 2, "1. USER TASKS")
 	d := r.h.scr.Data

@@ -16,6 +16,11 @@ type IOGA struct {
 	// videoIRQ is the video range engine's completion request (vector
 	// 0Ch), cleared by writing 0x20136 (video.go)
 	videoIRQ bool
+	// aux is the 3486 board's second keyboard-style port (likely the
+	// mouse port) at 0x20144-0x20146 (Model.AuxPort, video.go): interrupt enable 0x20007 bit 1,
+	// vector 0Dh. POST test 10 (F000:4C5D) wrap-tests it; nothing is
+	// attached.
+	aux kbdPort
 }
 
 // Register offsets within the I/O gate array (0x20000 + offset).
@@ -49,11 +54,16 @@ const (
 	vecCh1      = 0x0A // C000:6D22 / D000:5102: channel 1 status bits 1-6
 	vecVideo    = 0x0C // C000:5702: video range engine done
 	vecKeyboard = 0x0E // POST installs its keyboard handler at 0000:0038
+	// vecAux is the 3486's second port (3477-compatible board: F000:1925-
+	// 192C installs its handler at vector 0Dh, F000:4C7A likewise)
+	vecAux = 0x0D
 )
 
 func newIOGA(b *Board) *IOGA {
 	g := &IOGA{b: b}
 	g.kbd.kbd.powerOn() // the keyboard announces itself at power-on
+	g.aux.detached = true
+	g.snd.volume7 = b.Model.Volume7
 	// a printer is attached, on line and ready
 	g.prn.status = prnReady
 	g.regs[strapReg] = b.Model.Straps
@@ -132,7 +142,8 @@ func (g *IOGA) pending() uint16 {
 // INTR implements cpu.Interrupts: a level request while any enabled
 // source is pending.
 func (g *IOGA) INTR() bool {
-	return g.pending() != 0 || g.videoIRQ || g.kbd.irq && g.regs[regIntEnable]&0x01 != 0
+	return g.pending() != 0 || g.videoIRQ || g.kbd.irq && g.regs[regIntEnable]&0x01 != 0 ||
+		g.aux.irq && g.regs[regIntEnable]&0x02 != 0
 }
 
 // Ack implements cpu.Interrupts: the INTA cycle returns the vector of the
@@ -154,6 +165,9 @@ func (g *IOGA) Ack() uint8 {
 		return vecCh1
 	case g.videoIRQ:
 		return vecVideo
+	case g.aux.irq && g.regs[regIntEnable]&0x02 != 0 &&
+		!(g.kbd.irq && g.regs[regIntEnable]&0x01 != 0):
+		return vecAux
 	}
 	return vecKeyboard
 }

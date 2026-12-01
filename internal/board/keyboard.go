@@ -1,6 +1,9 @@
 package board
 
-import "math/bits"
+import (
+	"math/bits"
+	"time"
+)
 
 // Keyboard models the terminal's IBM keyboard on the far side of the
 // serial keyboard cable. It speaks the AT/PS2 protocol the firmware uses
@@ -34,6 +37,24 @@ type Keyboard struct {
 	held [0x100]bool // keys currently down (to drop non-typematic repeats)
 	// Log records every byte the terminal sent (for reverse engineering)
 	Log []uint8
+	// typematic is the last F3 argument (typematicSet: one was sent)
+	typematic    uint8
+	typematicSet bool
+}
+
+// Typematic returns the auto-repeat timing the terminal last set with
+// the F3 command, in the standard encoding: bits 5-6 delay (250 ms
+// steps from 250 ms), bits 0-4 rate (period = (8 + bits 0-2) * 2^bits
+// 3-4 * 4.17 ms). ok is false before the firmware sent one. The 3486's
+// Setup input devices > Keyboard Typematic choices give F3 0C (Normal
+// rate 10/s, Short delay 250 ms), 2C (Normal, Normal 500 ms), 6C
+// (Normal, Long 1 s), 24/04/64 with Fast (about 20/s); 3477: 2C. Repeats
+// themselves come from the host side (Key), which should pace them so.
+func (k *Keyboard) Typematic() (delay, period time.Duration, ok bool) {
+	r := k.typematic
+	delay = time.Duration(1+int(r>>5&3)) * 250 * time.Millisecond
+	period = time.Duration((8+int(r&7))<<(r>>3&3)) * 4170 * time.Microsecond
+	return delay, period, k.typematicSet
 }
 
 // Set-3 key types (bit flags).
@@ -125,6 +146,9 @@ func (k *Keyboard) Command(c uint8) {
 	}
 	if k.needArg != 0 {
 		// Argument of ED (LEDs), F3 (typematic rate), F0 (scan set)
+		if k.needArg == 0xF3 {
+			k.typematic, k.typematicSet = c, true
+		}
 		if k.needArg == 0xF0 && c == 0 {
 			k.reply(0xFA, 0x03) // query scan set: set 3
 		} else {
@@ -279,6 +303,10 @@ type kbdPort struct {
 	// (start, 8 data, parity, stop) and expects the byte back in the
 	// receive register with its parity and an interrupt.
 	wrap int
+	// detached: nothing is plugged into this port (the 3486's second
+	// port, see IOGA.aux). Bytes written are never sent and nothing is
+	// received; only the loopback test works.
+	detached bool
 }
 
 // wrapFrameClocks is one keyboard frame: start, 8 data, parity, stop.
@@ -332,6 +360,9 @@ func (p *kbdPort) ack() {
 
 // tick advances the serial line by n CPU cycles.
 func (p *kbdPort) tick(n int) {
+	if p.detached {
+		return
+	}
 	if p.busy > 0 {
 		p.busy -= n
 		if p.busy > 0 {

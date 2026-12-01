@@ -4,8 +4,10 @@ import "testing"
 
 // TestFirmwareKeyClick: each key press makes the firmware click the
 // speaker (register 0x20011), once.
-func TestFirmwareKeyClick(t *testing.T) {
-	r := newFirmwareRig(t)
+func TestFirmwareKeyClick(t *testing.T) { checkKeyClick(t, newFirmwareRig(t)) }
+
+func checkKeyClick(t *testing.T, r *firmwareRig) {
+	t.Helper()
 	before := r.b.IO.Sound().Clicks
 	r.tap(0x1C, false) // a
 	r.tap(0x32, false) // b
@@ -17,8 +19,10 @@ func TestFirmwareKeyClick(t *testing.T) {
 // TestFirmwareHostAlarm: a host alarm reaches the terminal as Write
 // Control Data with the alarm bit; the firmware sounds the tone for 50
 // ticks of its 60 Hz timer (~0.83 s) and then stops it.
-func TestFirmwareHostAlarm(t *testing.T) {
-	r := newFirmwareRig(t)
+func TestFirmwareHostAlarm(t *testing.T) { checkHostAlarm(t, newFirmwareRig(t)) }
+
+func checkHostAlarm(t *testing.T, r *firmwareRig) {
+	t.Helper()
 	if r.b.IO.Sound().ToneOn {
 		t.Fatal("tone on before the alarm")
 	}

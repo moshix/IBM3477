@@ -556,3 +556,16 @@ and the emulated station:
 `internal/controller/keys_firmware_test.go` runs the controller against
 the real 3477 firmware. It checks every key's twinax code and that every
 5250 function and character reaches the host once.
+
+## 6. IBM 3486 / 3487
+
+The 3486 firmware (`IBM3486.bin`) drives the same twinax engine: with
+`0x20145` bit 7 set (the board the emulator models) its POST test 4
+(`F000:30CE`) wraps channels 0 and 1 exactly as the 3477's test 3 and
+passes on `twinax.go` unchanged, and the run time works with the
+workstation controller (`internal/controller` firmware tests for the
+3486: host screens, keys, 27x132 on the 3487 monitors, Display-Printer).
+With bit 7 clear the board has a third station channel (control block
+`0x1A0`, registers `0x2000B`/`0x2000D`/`0x2000F`), which POST also wraps
+(`F000:3134`, `3259`, `327F`, `32F5`) and Terminal Mode 4
+(Two-Display-Printer) needs; that variant is not modelled.

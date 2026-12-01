@@ -27,11 +27,47 @@ const cpuHz = 59818500 / 8
 // vertical sync (the firmware waits on it before touching video RAM).
 const statusReg = 0x2F
 
+// reg2ndPortCtl (0x20145) belongs to a second keyboard-style serial port
+// of the 3486 board, most likely the mouse port (POST test 10, F000:4C5D,
+// reports its wrap failure as "MWP", the keyboard's as "KWP"): 0x20144 data, 0x20145 control (write 2 = release, 3
+// = inhibit, like 0x20013) and status, 0x20146 acknowledge (F000:1903-
+// 19A1). Its status bit 7 tells the 3486 ROM which board it runs on: set,
+// the keyboard interrupt is vector 0Eh and the second port 0Dh
+// (F000:1692-169D, 1925-1932); clear, 0Fh and 0Eh. The same bit selects
+// the twinax set-up: with it clear, POST test 4 also wraps a third
+// station channel at RAM 0x1A0 (F000:3134, 3259, 327F, 32F5), and the
+// run time picks other interrupt-vector templates (D000:14AE). The
+// emulator models the 3477-compatible board (bit 7 set via
+// Model.Bits20145): the keyboard port at 0x20012 on vector 0Eh and the
+// two twinax channels of twinax.go. The second port (Model.AuxPort,
+// IOGA.aux) only passes its POST loopback test; nothing is attached.
+// regSyncCtl (0x20128) comes from the 3486 mode record (F000:2495-
+// 278E). Bits 3-4 are copied to POST state 0x546, and bit 3 there sets
+// the polarity POST test 6 expects of the vertical sync bit (F000:3F83-
+// 3F95): set for display types 3-5 (3487 HG/HA/HW), clear for the 3486
+// and the 3487 HC. So bit 3 is taken as the sync polarity (1 = negative:
+// 0x2012F bit 3 reads 0 during the pulse; Model.SyncPolarity).
+const regSyncCtl = 0x28
+
+const (
+	reg2ndPortData = 0x44
+	reg2ndPortCtl  = 0x45
+	reg2ndPortAck  = 0x46
+)
+
 func newVideo(b *Board) *Video {
-	v := &Video{b: b, frameCycles: cpuHz / 60}
-	// vertical sync lasts about 0.25 ms: POST test 5 needs it to stay high
-	// for only 10-30 polling loops after starting a measurement
+	hz := b.Model.FrameHz
+	if hz == 0 {
+		hz = 60
+	}
+	v := &Video{b: b, frameCycles: cpuHz / hz}
+	// vertical sync lasts about 0.25 ms: 3477 POST test 5 needs it to stay
+	// high for only 10-30 polling loops after starting a measurement (the
+	// 3486 is shorter, see Model3486)
 	v.vsyncCycles = cpuHz / 4000
+	if b.Model.VsyncCycles != 0 {
+		v.vsyncCycles = b.Model.VsyncCycles
+	}
 	v.known[statusReg] = true
 	return v
 }
@@ -44,20 +80,29 @@ func newVideo(b *Board) *Video {
 // is not modelled: while test 5 runs, the register returns the signature
 // an intact display produces, i.e. the expected one. The test otherwise
 // runs exactly as on real hardware, including everything it draws.
-const (
-	videoTestSeg   = 0xF000
-	videoTestStart = 0x26FA
-	videoTestEnd   = 0x2D34
-)
+//
+// The 3486 has the same analyser in its POST test 6 (F000:3AF8-420D,
+// "VDO" on failure): F000:3F44 strobes 0x2012F bit 7, times the vertical
+// sync pulse and the time between pulses (windows per display type and
+// mode at F000:4318) and compares the signature from bits 4-7 with the
+// expected value at [BP+1Bh] (F000:3EC8).
+type VideoTest struct {
+	Seg, Start, End uint16 // the test's code: CS = Seg, Start <= IP < End
+	Expect          uint16 // offset of the expected signature from SS:BP
+}
+
+// VideoTest3477 is the 3477's POST test 5.
+var VideoTest3477 = VideoTest{Seg: 0xF000, Start: 0x26FA, End: 0x2D34, Expect: 0x11}
 
 // analyserSignature returns the analyser reading for the running test 5
 // sub-test, or false outside test 5.
 func (v *Video) analyserSignature() (uint8, bool) {
 	c := v.b.CPU
-	if c.S[cpu.CS] != videoTestSeg || c.IP < videoTestStart || c.IP >= videoTestEnd {
+	t := &v.b.Model.VideoTest
+	if t.End == 0 || c.S[cpu.CS] != t.Seg || c.IP < t.Start || c.IP >= t.End {
 		return 0, false
 	}
-	frame := (uint32(c.S[cpu.SS])<<4 + uint32(c.R[cpu.BP]+0x11)) & 0xFFFFF
+	frame := (uint32(c.S[cpu.SS])<<4 + uint32(c.R[cpu.BP]+t.Expect)) & 0xFFFFF
 	return v.b.mem[frame] & 0x0F, true
 }
 
@@ -65,15 +110,27 @@ func (v *Video) analyserSignature() (uint8, bool) {
 func (v *Video) Read(off uint32) uint8 {
 	if off == statusReg {
 		// bits 0-1 are the I2C bus lines (i2c.go), bit 3 vertical sync
-		r := v.regs[off]&^0x0B | v.b.I2C.Lines()
+		r := v.regs[off]&^0x0B | v.b.I2C.Lines() | v.b.Model.MonitorID
 		if v.pos >= v.frameCycles-v.vsyncCycles {
 			r |= 0x08
+		}
+		if v.b.Model.SyncPolarity && v.regs[regSyncCtl]&0x08 != 0 {
+			r ^= 0x08 // negative sync selected
 		}
 		if sig, ok := v.analyserSignature(); ok {
 			r = r&0x0F | sig<<4
 		}
 		v.b.trace(mmioBase+0x100+off, false, 0)
 		return r
+	}
+	if v.b.Model.AuxPort {
+		aux := &v.b.IO.aux
+		switch off {
+		case reg2ndPortData:
+			return aux.rx
+		case reg2ndPortCtl:
+			return aux.status()&^0x80 | v.b.Model.Bits20145
+		}
 	}
 	if !v.known[off] {
 		v.b.trace(mmioBase+0x100+off, false, 0)
@@ -87,6 +144,17 @@ func (v *Video) Write(off uint32, val uint8) {
 		v.b.trace(mmioBase+0x100+off, true, val)
 	}
 	v.regs[off] = val
+	if v.b.Model.AuxPort {
+		aux := &v.b.IO.aux
+		switch off {
+		case reg2ndPortData:
+			aux.writeData(val)
+		case reg2ndPortCtl:
+			aux.writeControl(val)
+		case reg2ndPortAck:
+			aux.ack()
+		}
+	}
 	switch off {
 	case statusReg:
 		v.b.I2C.Drive(val)
@@ -119,8 +187,17 @@ func (v *Video) Tick(n int) {
 	for v.pos >= v.frameCycles {
 		v.pos -= v.frameCycles
 	}
+	if v.b.Model.TimerAfterVsync {
+		// the frame timer fires as vertical sync ends (wrapping to the
+		// next frame)
+		if inSync && v.pos < v.frameCycles-v.vsyncCycles {
+			v.b.IO.FrameTimer()
+		}
+	}
 	if !inSync && v.pos >= v.frameCycles-v.vsyncCycles {
-		v.b.IO.FrameTimer()
+		if !v.b.Model.TimerAfterVsync {
+			v.b.IO.FrameTimer()
+		}
 		if v.engineBusy {
 			v.engineBusy = false
 			v.b.IO.videoIRQ = true
@@ -183,6 +260,19 @@ const (
 	regCursorCtl = 0x27
 )
 
+// CursorShape returns the cursor's shape from 0x20127 as the 3486
+// firmware programs it (Setup display > Cursor: bit 5 = underline, clear
+// = block; bit 4 = blink; found by toggling each choice: 60 underline,
+// 40 block, 70 blinking underline, 50 blinking block). ok is false for
+// models where these bits have not been checked (the 3477).
+func (v *Video) CursorShape() (block, blink, ok bool) {
+	if v.b.Model.CellFormat != Cells3486 {
+		return false, false, false
+	}
+	c := v.regs[regCursorCtl]
+	return c&0x20 == 0, c&0x10 != 0, true
+}
+
 // Cursor returns the cursor position and whether it is shown.
 func (v *Video) Cursor() (row, col int, on bool) {
 	return int(v.regs[regCursorRow]), int(v.regs[regCursorCol]), v.regs[regCursorCtl]&0x40 != 0
@@ -191,8 +281,15 @@ func (v *Video) Cursor() (row, col int, on bool) {
 // CellWidth returns the character cell width in dots for the current
 // column count.
 func (v *Video) CellWidth(cols int) int {
+	m := v.b.Model
 	if cols > 80 {
+		if m.CellWidth132 != 0 {
+			return m.CellWidth132
+		}
 		return cellWidth132
+	}
+	if m.CellWidth80 != 0 {
+		return m.CellWidth80
 	}
 	return cellWidth80
 }

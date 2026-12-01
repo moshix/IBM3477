@@ -1,9 +1,10 @@
 package main
 
-// Embedded mode (-embedded): appwebibm3477 runs as the hidden server of the
-// native macOS app (macos/IBM3477/main.swift) instead of a browser tab.
+// Embedded mode (-embedded): appwebibm3477_3486 runs as the hidden server
+// of the native macOS app (macos/IBM3477_3486/main.swift) and of the Linux
+// app (linux/ibm3477_3486-gtk/main.c) instead of a browser tab.
 //
-//	Cocoa app                          appwebibm3477 -embedded
+//	Cocoa app                          appwebibm3477_3486 -embedded
 //	  start server, pipe stdin+stdout ---->
 //	  read lines until urlPrefix   <------ "APPURL http://127.0.0.1:…/?t=…"
 //	  load URL in its WKWebView           serve the page as usual

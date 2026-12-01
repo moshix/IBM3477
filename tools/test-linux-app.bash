@@ -10,7 +10,7 @@
 #   6. killing the app (SIGKILL) also stops the server.
 #
 # usage: tools/test-linux-app.bash TARBALL [SHOT] [HOST] [PORT]
-#   TARBALL  bin/ibm3477-linux-<version>-<arch>.tar.gz
+#   TARBALL  bin/ibm3477_3486-linux-<version>-<arch>.tar.gz
 #   SHOT     where to save the screenshot PNG (default: none)
 #   HOST     TN5250 host typed into the page (default: pub400.com)
 #   PORT     its port (default: 23)
@@ -63,23 +63,26 @@ fail() { echo "FAIL: $*"; cat /tmp/app.log 2>/dev/null
 # wait_for SECONDS COMMAND...: poll until COMMAND succeeds
 wait_for() { local n=$(( $1 * 5 )); shift
   for _ in $(seq $n); do "$@" && return 0; sleep 0.2; done; return 1; }
-# -x: the process name exactly; -f would also match this very script,
-# whose command line contains the server name
-server_up()   { pgrep -x appwebibm3477 >/dev/null; }
+# -f with a pattern anchored at the start of the command line: -x cannot
+# be used, it matches the kernel process name, cut to 15 characters
+# ("appwebibm3477_3"); unanchored, -f would also match this very script,
+# whose command line contains the server name. The app starts the
+# server by its full path, with -embedded.
+server_up()   { pgrep -f "^[^ ]*/appwebibm3477_3486 -embedded" >/dev/null; }
 server_gone() { ! server_up; }
 
-cd /tmp && tar xzf /io/app.tar.gz && cd ibm3477-linux-*/
+cd /tmp && tar xzf /io/app.tar.gz && cd ibm3477_3486-linux-*/
 ./install.sh || fail "install.sh"
-[ -x ~/.local/bin/ibm3477 ] || fail "not installed"
-grep -q "^Exec=$HOME/.local/lib/ibm3477/ibm3477$" \
-  ~/.local/share/applications/ibm3477.desktop || fail ".desktop Exec"
+[ -x ~/.local/bin/ibm3477_3486 ] || fail "not installed"
+grep -q "^Exec=$HOME/.local/lib/ibm3477_3486/ibm3477_3486$" \
+  ~/.local/share/applications/ibm3477_3486.desktop || fail ".desktop Exec"
 
 Xvfb :99 -screen 0 1400x900x24 >/dev/null 2>&1 &
 export DISPLAY=:99
 sleep 1
 
 # --- start, page, screenshot, quit ---
-~/.local/bin/ibm3477 >/tmp/app.log 2>&1 &
+~/.local/bin/ibm3477_3486 >/tmp/app.log 2>&1 &
 app=$!
 wait_for 20 server_up || fail "server did not start"
 echo "ok: server started"
@@ -104,8 +107,9 @@ wait_for 30 tn5250_up || fail "no TN5250 connection to $HOST:$PORT"
 echo "ok: connected to $HOST:$PORT"
 sleep 15       # let the host send its sign-on screen
 import -window root /io/shot.png && echo "ok: screenshot"
-# make the window smaller, as a user would, before quitting
-xdotool search --sync --name "IBM InfoWindow" windowsize 1100 700
+# make the window smaller, as a user would, before quitting; the window
+# title is the page title, "<model> InfoWindow twinax terminal"
+xdotool search --sync --name "InfoWindow" windowsize 1100 700
 sleep 1
 kill -TERM $app
 wait_for 10 server_gone || fail "server still running after quit"
@@ -116,16 +120,29 @@ grep -q "^width=1100$" $ini && grep -q "^height=700$" $ini ||
 echo "ok: window size saved"
 
 # --- start again, kill hard ---
-~/.local/bin/ibm3477 >/tmp/app.log 2>&1 &
+~/.local/bin/ibm3477_3486 >/tmp/app.log 2>&1 &
 app=$!
 wait_for 20 server_up || fail "server did not start (2nd)"
-win_size() { xdotool search --name "IBM InfoWindow" getwindowgeometry |
+win_size() { xdotool search --name "InfoWindow" getwindowgeometry |
   grep -q "Geometry: 1100x700"; }
 wait_for 30 win_size || fail "saved window size not used at start"
 echo "ok: saved window size used at start"
 kill -KILL $app
 wait_for 10 server_gone || fail "server still running after kill -9"
 echo "ok: killing the app stopped the server"
+
+# --- uninstall, also of an old "IBM 3477" install ---
+mkdir -p ~/.local/lib/ibm3477 && touch ~/.local/lib/ibm3477/ibm3477
+ln -sf ~/.local/lib/ibm3477/ibm3477 ~/.local/bin/ibm3477
+touch ~/.local/share/applications/ibm3477.desktop
+./install.sh --uninstall || fail "install.sh --uninstall"
+for f in ~/.local/lib/ibm3477_3486 ~/.local/bin/ibm3477_3486 \
+    ~/.local/share/applications/ibm3477_3486.desktop ~/.local/lib/ibm3477 \
+    ~/.local/bin/ibm3477 ~/.local/share/applications/ibm3477.desktop; do
+  [ -e "$f" ] || [ -L "$f" ] && fail "uninstall left $f"
+done
+[ -f $ini ] || fail "uninstall removed the settings"
+echo "ok: uninstalled (old ibm3477 files too), settings kept"
 echo PASS
 ' || status=$?
 # the screenshot is kept also when the test failed: it shows why

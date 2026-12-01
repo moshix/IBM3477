@@ -5,4 +5,4 @@
 package version
 
 // Number is the current release.
-const Number = "1.0.1"
+const Number = "1.0.2"

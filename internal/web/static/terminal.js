@@ -1083,6 +1083,13 @@ function onKey(ev, down) {
   if (IS_MAC && ev.metaKey && !keymap[getKeyId(ev)] && !activeFn[ev.code] &&
       document.documentElement.classList.contains('native-app')) return;
   ev.preventDefault();
+  // A new press (not an auto-repeat) proves the key was let go, even if
+  // its keyup has not come yet: WKWebView (the macOS app) at times
+  // delivers the keyup of a press only after the next press's keydown.
+  // The terminal ignores a make code for a key it thinks is still held
+  // (Enter and the other make-only keys do not repeat), so without this
+  // release the second press was lost and had to be pressed again.
+  if (down && !ev.repeat) releaseKey(ev.code);
   if (down) {
     const fn = keymap[getKeyId(ev)];
     if (fn) {
@@ -1108,11 +1115,29 @@ function onKey(ev, down) {
     setTimeout(() => sendKey('CapsLock', false), 50);
     return;
   }
+  // a keyup without a press still held (its press was a shortcut, or the
+  // late keyup of a press already released above): nothing to release.
+  // Sending it would release the key that the next press holds.
+  if (!down && !heldKeys.has(ev.code)) return;
   if (ev.code === 'ShiftLeft' || ev.code === 'ShiftRight') {
     if (down) heldShift.add(ev.code); else heldShift.delete(ev.code);
   }
   if (down) heldKeys.add(ev.code); else heldKeys.delete(ev.code);
   sendKey(ev.code, down);
+}
+
+// releaseKey releases the terminal key that PC key code still holds (a
+// mapped function or a plain key), as its keyup would, if it holds one.
+function releaseKey(code) {
+  if (activeFn[code]) {
+    sendKey('fn:' + activeFn[code], false);
+    delete activeFn[code];
+    for (const s of heldShift) sendKey(s, true); // as the keyup does
+  } else if (heldKeys.has(code)) {
+    sendKey(code, false);
+    heldKeys.delete(code);
+    if (code === 'ShiftLeft' || code === 'ShiftRight') heldShift.delete(code);
+  }
 }
 
 // Keys still down when the screen loses the focus (switching windows)

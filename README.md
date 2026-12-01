@@ -312,8 +312,8 @@ installs for your user only, no root needed: the programs go to
 and an "IBM 3477/3486" entry to the app menu.
 
 ```sh
-tar xzf ibm3477_3486-linux-1.0.1-amd64.tar.gz
-cd ibm3477_3486-linux-1.0.1-amd64
+tar xzf ibm3477_3486-linux-1.0.2-amd64.tar.gz
+cd ibm3477_3486-linux-1.0.2-amd64
 ./install.sh              # ./install.sh --uninstall removes it again
 ibm3477_3486              # or start "IBM 3477/3486" from the app menu
 ```
@@ -337,7 +337,7 @@ screenshot, and checks that the window size is remembered and that
 quitting or killing the app stops the emulator:
 
 ```sh
-tools/test-linux-app.bash bin/ibm3477_3486-linux-1.0.1-arm64.tar.gz shot.png
+tools/test-linux-app.bash bin/ibm3477_3486-linux-1.0.2-arm64.tar.gz shot.png
 ```
 
 ## Releasing

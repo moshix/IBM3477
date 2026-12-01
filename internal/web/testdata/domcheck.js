@@ -168,6 +168,29 @@ try {
   msg({ type: 'power', model: '3486', on: false });
   console.log('CALC off ' + links());
   // the release follows after the hold
-  setTimeout(() => console.log('CALC sent ' +
-    JSON.stringify(sent.filter((m) => m.type === 'key'))), 300);
+  setTimeout(() => {
+    console.log('CALC sent ' + JSON.stringify(sent.filter((m) => m.type === 'key')));
+    // Key events out of order, as WKWebView (the macOS app) delivers them
+    // at times: the second press of a key arrives before the release of
+    // the first. Each press must still be a press of the terminal key
+    // (released first), and a release without a press sends nothing.
+    const kev = (type, o) => els.screen.listeners[type][0](Object.assign({ key: '', code: '',
+      repeat: false, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false,
+      preventDefault() {} }, o));
+    const keySeq = (k, code) => {
+      kev('keyup', { key: k, code: code }); // a key an earlier check left held
+      sent.length = 0;
+      kev('keydown', { key: k, code: code });
+      kev('keydown', { key: k, code: code });
+      kev('keyup', { key: k, code: code });
+      kev('keyup', { key: k, code: code });
+      // an auto-repeat is passed on as a repeat, not released first
+      kev('keydown', { key: k, code: code });
+      kev('keydown', { key: k, code: code, repeat: true });
+      kev('keyup', { key: k, code: code });
+      return sent.filter((m) => m.type === 'key').map((m) => (m.down ? 'D ' : 'U ') + m.code).join(',');
+    };
+    console.log('ORDER enter ' + keySeq('Enter', 'Enter'));
+    console.log('ORDER letter ' + keySeq('a', 'KeyA'));
+  }, 300);
 } catch (e) { console.log('RUNTIME ERROR:', e.message); process.exit(1); }

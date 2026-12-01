@@ -687,6 +687,30 @@ func TestSteadyUnderlineCursor(t *testing.T) {
 	}
 }
 
+// TestKeyEventsOutOfOrder: WKWebView (the macOS app) at times delivers a
+// key's keyup only after its next keydown. Every new press must still
+// reach the terminal as a press: the key is released first (the terminal
+// ignores a make code of a non-repeating key it thinks is held, so AID
+// keys such as Enter had to be pressed twice), and the late keyup sends
+// nothing. An auto-repeat (repeat: true) stays a repeat.
+func TestKeyEventsOutOfOrder(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command("node", "testdata/domcheck.js", "static/terminal.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, want := range []string{
+		"ORDER enter D fn:Enter,U fn:Enter,D fn:Enter,U fn:Enter,D fn:Enter,D fn:Enter,U fn:Enter\n",
+		"ORDER letter D KeyA,U KeyA,D KeyA,U KeyA,D KeyA,D KeyA,U KeyA\n",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
 // TestCalcLink: CALC sits right after SETUP in the status bar, is shown
 // while a 3486/3487 is on (never for the 3477, nor while off), and a
 // click presses fn:Calc (Alt+F1) and releases it after a hold. fn:Calc
